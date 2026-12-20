@@ -1,0 +1,8 @@
+{
+  "name": "@neomaus/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Electron shell scaffold — packaging (dmg/installer/deb/rpm) arrives in Phase 4"
+}

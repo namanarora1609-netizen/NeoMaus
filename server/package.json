@@ -1,0 +1,17 @@
+{
+  "name": "@neomaus/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "node src/index.js",
+    "start": "node src/index.js",
+    "test": "node test/e2e.js"
+  },
+  "dependencies": {
+    "@neomaus/shared": "workspace:*",
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  }
+}
