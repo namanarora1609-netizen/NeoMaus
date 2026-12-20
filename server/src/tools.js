@@ -9,6 +9,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { queries } from './db.js'
 import { getSecret } from './credentials.js'
+import { integrationToolMap } from './integrations/index.js'
 
 export const WORKSPACE_DIR =
   process.env.NEOMAUS_WORKSPACE || path.join(process.env.NEOMAUS_DATA_DIR || `${process.env.HOME}/.neomaus`, 'workspace')
@@ -174,6 +175,10 @@ export const toolRegistry = {
     },
   },
 }
+
+// Connected-app tools (Phase 3) live in the same registry and are gated per
+// bot exactly like the built-in ones.
+Object.assign(toolRegistry, integrationToolMap())
 
 export function listToolSummaries() {
   return Object.entries(toolRegistry).map(([id, t]) => ({

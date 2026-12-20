@@ -3,6 +3,139 @@ import { api } from '../api.js'
 
 const EMPTY = { name: '', avatar: '🤖', system_prompt: '', engine: 'mock', model: '', tool_permissions: {} }
 
+function SchedulesSection({ bot }) {
+  const [schedules, setSchedules] = useState([])
+  const [nlText, setNlText] = useState('')
+  const [prompt, setPrompt] = useState('')
+  const [parsed, setParsed] = useState(null)
+  const [error, setError] = useState('')
+
+  const load = () => api(`/bots/${bot.id}/schedules`).then(setSchedules).catch((e) => setError(e.message))
+  useEffect(() => { load() }, [bot.id])
+
+  // Live preview of the natural-language parse while typing.
+  useEffect(() => {
+    if (!nlText.trim()) { setParsed(null); return }
+    const t = setTimeout(() => {
+      api('/schedules/parse', { method: 'POST', body: { text: nlText } })
+        .then(setParsed).catch(() => setParsed(null))
+    }, 300)
+    return () => clearTimeout(t)
+  }, [nlText])
+
+  const add = async () => {
+    setError('')
+    if (!parsed) return setError('Type something like “every day at 9am” or “every 30 seconds”.')
+    if (!prompt.trim()) return setError('Add the prompt the bot should run.')
+    try {
+      await api(`/bots/${bot.id}/schedules`, { method: 'POST', body: { name: nlText.trim(), kind: parsed.kind, spec: parsed.spec, prompt: prompt.trim() } })
+      setNlText(''); setPrompt(''); setParsed(null)
+      load()
+    } catch (err) { setError(err.message) }
+  }
+
+  const toggle = async (s) => {
+    await api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled: !s.enabled } })
+    load()
+  }
+  const remove = async (s) => {
+    await api(`/schedules/${s.id}`, { method: 'DELETE' })
+    load()
+  }
+
+  return (
+    <div className="field">
+      <span>Schedules</span>
+      <div className="sched-list">
+        {schedules.length === 0 && <div className="hint">No schedules yet.</div>}
+        {schedules.map((s) => (
+          <div key={s.id} className={`sched-row ${s.enabled ? '' : 'off'}`}>
+            <div className="sched-info">
+              <div className="sched-name">{s.name}</div>
+              <div className="sched-meta">{s.kind === 'cron' ? `cron ${s.spec}` : `every ${s.spec}s`} · next: {s.next_run_at ? new Date(s.next_run_at.replace(' ', 'T')).toLocaleString() : '—'}</div>
+            </div>
+            <div className="sched-actions">
+              <button className="mode-btn" onClick={() => toggle(s)}>{s.enabled ? 'Pause' : 'Resume'}</button>
+              <button className="icon-btn" onClick={() => remove(s)} title="Delete schedule">🗑</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="sched-form">
+        <input placeholder='e.g. "every day at 9am" or "every 30 seconds"' value={nlText} onChange={(e) => setNlText(e.target.value)} />
+        {parsed && <div className="hint parse-ok">✓ parsed as {parsed.label} ({parsed.kind === 'cron' ? parsed.spec : `${parsed.spec}s interval`})</div>}
+        <input placeholder="prompt to run, e.g. “check my TODO and summarize”" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        <button className="primary-btn" onClick={add} disabled={!parsed || !prompt.trim()}>Add schedule</button>
+      </div>
+      {error && <div className="form-error">⚠️ {error}</div>}
+    </div>
+  )
+}
+
+function HooksSection({ bot }) {
+  const [hooks, setHooks] = useState([])
+  const [name, setName] = useState('')
+  const [freshSecret, setFreshSecret] = useState(null) // shown exactly once
+  const [error, setError] = useState('')
+
+  const load = () => api(`/bots/${bot.id}/hooks`).then(setHooks).catch((e) => setError(e.message))
+  useEffect(() => { load() }, [bot.id])
+
+  const create = async () => {
+    setError('')
+    try {
+      const h = await api(`/bots/${bot.id}/hooks`, { method: 'POST', body: { name: name.trim() || 'hook' } })
+      setName('')
+      setFreshSecret(h)
+      load()
+    } catch (err) { setError(err.message) }
+  }
+  const rotate = async (h) => {
+    const r = await api(`/hooks/${h.id}/rotate`, { method: 'POST' })
+    setFreshSecret(r)
+    load()
+  }
+  const remove = async (h) => {
+    await api(`/hooks/${h.id}`, { method: 'DELETE' })
+    load()
+  }
+
+  return (
+    <div className="field">
+      <span>Webhooks</span>
+      <div className="hint">POST to the hook URL with <code>Authorization: Bearer &lt;secret&gt;</code> and <code>{'{"prompt": "..."}'}</code> to kick off a run in this bot&apos;s thread.</div>
+      <div className="sched-list">
+        {hooks.length === 0 && <div className="hint">No hooks yet.</div>}
+        {hooks.map((h) => (
+          <div key={h.id} className="sched-row">
+            <div className="sched-info">
+              <div className="sched-name">{h.name}</div>
+              <div className="sched-meta">/hooks/{h.id.slice(0, 8)}… · {h.hit_count} hits · last: {h.last_used_at ? h.last_used_at.replace(' ', ' ') : 'never'}</div>
+            </div>
+            <div className="sched-actions">
+              <button className="mode-btn" onClick={() => rotate(h)}>Rotate</button>
+              <button className="icon-btn" onClick={() => remove(h)} title="Delete hook">🗑</button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {freshSecret && (
+        <div className="secret-reveal">
+          <div className="hint">⚠️ Copy the secret now — it is shown only this once:</div>
+          <code className="secret-code">{freshSecret.secret}</code>
+          <div className="hint">POST {freshSecret.url}</div>
+          <button className="ghost-btn small" onClick={() => setFreshSecret(null)}>Done, I saved it</button>
+        </div>
+      )}
+      <div className="sched-form">
+        <input placeholder="hook name, e.g. github-alerts" value={name} onChange={(e) => setName(e.target.value)} />
+        <button className="primary-btn" onClick={create}>Create webhook</button>
+      </div>
+      {error && <div className="form-error">⚠️ {error}</div>}
+    </div>
+  )
+}
+
 export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDeleted }) {
   const editing = Boolean(bot?.id)
   const [form, setForm] = useState(EMPTY)
@@ -110,6 +243,9 @@ export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDelet
               ))}
             </div>
           </div>
+
+          {editing && <SchedulesSection key={`sched-${bot.id}`} bot={bot} />}
+          {editing && <HooksSection key={`hooks-${bot.id}`} bot={bot} />}
 
           {editing && (
             <div className="field">

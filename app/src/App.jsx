@@ -4,6 +4,7 @@ import Sidebar from './components/Sidebar.jsx'
 import Composer from './components/Composer.jsx'
 import BotConfigModal from './components/BotConfigModal.jsx'
 import CredentialsModal from './components/CredentialsModal.jsx'
+import ActivityModal from './components/ActivityModal.jsx'
 import ToolCard from './components/ToolCard.jsx'
 
 export default function App() {
@@ -17,6 +18,7 @@ export default function App() {
   const [streamingId, setStreamingId] = useState(null)
   const [configBot, setConfigBot] = useState(null) // bot object, or {name:''} for a new bot
   const [showCredentials, setShowCredentials] = useState(false)
+  const [showActivity, setShowActivity] = useState(false)
   const closeStreamRef = useRef(null)
   const bottomRef = useRef(null)
 
@@ -191,7 +193,10 @@ export default function App() {
                   <div className="engine-chip">{engineLabel}</div>
                 </div>
               </div>
-              <button className="ghost-btn small" onClick={() => setConfigBot(activeBot)} title="Configure this bot">⚙ Configure</button>
+              <div className="header-actions">
+                <button className="ghost-btn small" onClick={() => setShowActivity(true)} title="Runs, webhooks and tool calls">📊 Activity</button>
+                <button className="ghost-btn small" onClick={() => setConfigBot(activeBot)} title="Configure this bot">⚙ Configure</button>
+              </div>
             </header>
 
             <div className="thread">
@@ -238,6 +243,7 @@ export default function App() {
         />
       )}
       {showCredentials && <CredentialsModal onClose={() => setShowCredentials(false)} />}
+      {showActivity && activeBot && <ActivityModal bot={activeBot} onClose={() => setShowActivity(false)} />}
     </div>
   )
 }

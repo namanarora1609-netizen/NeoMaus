@@ -45,7 +45,7 @@ export default function Sidebar({
 
       <footer className="sidebar-footer">
         <button className="ghost-btn small" onClick={onOpenCredentials}>🔑 Credentials</button>
-        <span className="footer-note">Phase 2 · tools, approvals &amp; memory</span>
+        <span className="footer-note">Phase 3 · schedules, webhooks &amp; apps</span>
       </footer>
     </aside>
   )

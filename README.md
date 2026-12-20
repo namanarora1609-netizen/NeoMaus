@@ -4,6 +4,29 @@ A local-first desktop AI-agent chat app. Phase 1: monorepo skeleton, chat UI,
 one streaming agent engine behind a Driver interface, and SQLite persistence.
 Inspired by OpenMausBot, rebuilt from scratch in plain JavaScript.
 
+## What Phase 3 adds
+
+- **Scheduler** — natural language ("run this every day at 9am") parses to cron with a live preview; intervals ("every 30 seconds") supported; manual editor per bot; jobs persist in SQLite and fire with an atomic claim (no double-runs); each run posts into the bot's thread and streams like chat.
+- **Webhook receiver** — isolated listener on 127.0.0.1:8800 (or `OMB_WEBHOOK_PORT`) exposing ONLY `GET /health` and `POST /hooks/<id>` with `Authorization: Bearer <secret>`. Secrets are shown once at creation (rotatable); only a SHA-256 hash is stored; everything else 404s — the broader API is never exposed.
+- **Connected app: GitHub** — `github_list_issues` / `github_get_repo` via a small integrations interface (`server/src/integrations/`); PAT from the write-only vault (`github_pat`) or env `GITHUB_TOKEN`; public repos work tokenless.
+- **Run log** — `📊 Activity` in the chat header: scheduled runs, webhook hits, tool calls per bot.
+
+### Phase 3 API additions
+
+```
+POST   /api/schedules/parse              { text } -> { kind, spec, label }
+GET    /api/bots/:id/schedules
+POST   /api/bots/:id/schedules           { name?, kind, spec, prompt, threadId? }
+PATCH  /api/schedules/:id                { enabled?, name?, kind?, spec?, prompt? }
+DELETE /api/schedules/:id
+GET    /api/bots/:id/hooks               (secrets never returned again)
+POST   /api/bots/:id/hooks               { name? } -> { id, url, secret }  # secret shown once
+POST   /api/hooks/:id/rotate             -> fresh secret, old one stops working
+DELETE /api/hooks/:id
+GET    /api/bots/:id/activity?limit=100  # run log
+GET    /api/integrations                 # connected apps + their tools
+```
+
 ## What Phase 2 adds
 
 - **Per-bot config** — name, avatar, personality/system prompt, engine + model, tool permissions. Bots CRUD in the sidebar (＋ to create, ⚙ to configure), plus a per-bot long-term memory viewer.
@@ -19,7 +42,7 @@ Tool calls use a lightweight protocol: the model ends its reply with `⟦TOOL⟧
 ```
 GET/POST/PATCH/DELETE /api/bots[...]        bot CRUD
 GET                    /api/bots/:id/tools  tools available to a bot + current mode
-POST                   /api/tool-calls/:id/decision   approve | denied | edited(+args)
+GET/POST               /api/tool-calls/:id/decision   approve | denied | edited(+args)
 GET/DELETE             /api/bots/:id/memories[...]    long-term memory
 GET/PUT/DELETE         /api/credentials[...]          write-only vault (names + is-set flags only)
 GET                    /api/tools, /api/workspace     registry + sandbox dir
@@ -34,6 +57,8 @@ Optional env: `SERPER_API_KEY` enables the `web_search` tool (also settable via 
 - **Harness server** — Express + WebSocket on `127.0.0.1:8799` (localhost only)
 - **One engine, behind a contract** — `server/src/contracts.js` defines the Driver interface; Gemini (free-tier friendly) and any OpenAI-compatible endpoint stream real tokens, a `mock` driver needs no key
 - **Persistence** — SQLite (`node:sqlite`) in `~/.neomaus/neomaus.db`: `bots`, `threads`, `messages`, seeded with a default bot
+
+Phase 2 adds tools, the permission broker, per-bot config and memory — see below.
 
 ## Quickstart
 
@@ -87,6 +112,7 @@ packages/shared/     Shared constants
 ## Roadmap
 
 - ~~**Phase 2** — per-bot config, tools, permission broker (inline approve/reject), write-only credential vault, per-bot memory~~ ✅
+- ~~**Phase 3** — schedules (natural language → cron), isolated webhook receiver, GitHub integration, run log~~ ✅
 - **Phase 3** — natural-language schedules, webhook receiver, first connected app (GitHub), run log
 - **Phase 4** — multi-agent handoff, parallel sessions, Electron packaging, polish
 

@@ -92,6 +92,77 @@ assert(!JSON.stringify(creds).includes('super-secret-value-123'), 'credential va
 
 await fetch(`${BASE}/api/credentials/test_key`, { method: 'DELETE' })
 
+// ---- Phase 3: natural-language schedules ----
+const parsed = await post('/schedules/parse', { text: 'run this every day at 9am' }).then((r) => r.json())
+assert(parsed.kind === 'cron' && parsed.spec === '0 9 * * *', `NL schedule parse: "${parsed.spec}"`)
+
+const badParse = await post('/schedules/parse', { text: 'gibberish' })
+assert(badParse.status === 422, 'unparseable schedule text returns 422')
+
+const sched = await post(`/bots/${bot.id}/schedules`, { name: 'e2e ping', kind: 'interval', spec: '3', prompt: 'Schedule test: just say pong.', threadId: thread.id }).then((r) => r.json())
+assert(sched.id > 0 && sched.next_run_at, 'interval schedule created with a next run time')
+
+const badSched = await post(`/bots/${bot.id}/schedules`, { kind: 'cron', spec: '0 9 * *', prompt: 'nope' })
+assert(badSched.status === 400, 'invalid cron spec rejected')
+
+// Let the tick loop fire it (3s interval, 1s tick).
+await sleep(11000)
+const msgs3 = await get(`/threads/${thread.id}/messages`)
+const schedMsg = msgs3.find((m) => m.role === 'user' && m.content.includes('[Scheduled run · e2e ping]'))
+assert(schedMsg, 'scheduled run posted into the thread')
+assert(msgs3.some((m) => m.role === 'assistant' && m.content.length > 0), 'scheduled run produced a streamed reply')
+
+const activity = await get(`/bots/${bot.id}/activity`)
+assert(activity.some((a) => a.kind === 'schedule' && a.summary.includes('e2e ping')), 'activity log records the scheduled run')
+
+const disabled = await fetch(`${BASE}/api/schedules/${sched.id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: false }) })
+assert(disabled.status === 200, 'schedule can be paused')
+await fetch(`${BASE}/api/schedules/${sched.id}`, { method: 'DELETE' })
+
+// ---- Phase 3: webhook receiver (isolated listener on :8800) ----
+const hook = await post(`/bots/${bot.id}/hooks`, { name: 'e2e hook' }).then((r) => r.json())
+assert(hook.secret && hook.secret.startsWith('whk_'), 'hook secret returned once at creation')
+const hooksList = await get(`/bots/${bot.id}/hooks`)
+assert(!JSON.stringify(hooksList).includes(hook.secret), 'secret never appears in subsequent API reads')
+
+const wb = 'http://127.0.0.1:8800'
+const wbHealth = await fetch(`${wb}/health`).then((r) => r.json())
+assert(wbHealth.ok === true, 'webhook /health responds')
+
+const noAuth = await fetch(`${wb}/hooks/${hook.id}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: 'nope' }) })
+assert(noAuth.status === 401, 'hook without bearer secret is rejected')
+
+const badAuth = await fetch(`${wb}/hooks/${hook.id}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer whk_wrong' }, body: JSON.stringify({ prompt: 'nope' }) })
+assert(badAuth.status === 401, 'hook with wrong secret is rejected')
+
+const notFound = await fetch(`${wb}/api/bots`)
+assert(notFound.status === 404, 'webhook listener never exposes the main API')
+
+const hookHit = await fetch(`${wb}/hooks/${hook.id}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${hook.secret}` }, body: JSON.stringify({ prompt: 'Webhook test: say hello.' }) })
+assert(hookHit.status === 202, `webhook accepted the run (${hookHit.status})`)
+const hookPayload = await hookHit.json()
+assert(hookPayload.threadId > 0, 'webhook response names the target thread')
+await sleep(2500)
+const msgs4 = await get(`/threads/${hookPayload.threadId}/messages`)
+assert(msgs4.some((m) => m.role === 'user' && m.content.includes('[Webhook · e2e hook]')), 'webhook prompt landed in the thread')
+assert(msgs4.some((m) => m.role === 'assistant' && m.content.length > 0), 'webhook-triggered run replied')
+
+const activity2 = await get(`/bots/${bot.id}/activity`)
+assert(activity2.some((a) => a.kind === 'webhook'), 'activity log records the webhook hit')
+
+const rotated = await fetch(`${BASE}/api/hooks/${hook.id}/rotate`, { method: 'POST' }).then((r) => r.json())
+assert(rotated.secret && rotated.secret !== hook.secret, 'secret rotates to a fresh value')
+const oldAuth = await fetch(`${wb}/hooks/${hook.id}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${hook.secret}` }, body: JSON.stringify({ prompt: 'stale' }) })
+assert(oldAuth.status === 401, 'old secret stops working after rotation')
+await fetch(`${BASE}/api/hooks/${hook.id}`, { method: 'DELETE' })
+
+// ---- Phase 3: connected app (GitHub) exposed through the tool registry ----
+const tools3 = await get(`/bots/${bot.id}/tools`)
+const ghTool = tools3.find((t) => t.id === 'github_list_issues')
+assert(ghTool && ghTool.label.includes('GitHub'), 'GitHub integration tool registered')
+const integrations = await get('/integrations')
+assert(integrations.some((i) => i.id === 'github' && i.tools.length >= 2), 'integrations endpoint lists the GitHub app')
+
 console.log('\nE2E PASS ✅')
 ws.close()
 process.exit(0)

@@ -54,6 +54,38 @@ CREATE TABLE IF NOT EXISTS memories (
   content    TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS schedules (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  bot_id     INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  thread_id  INTEGER REFERENCES threads(id) ON DELETE SET NULL,
+  name       TEXT NOT NULL,
+  kind       TEXT NOT NULL CHECK (kind IN ('cron','interval')),
+  spec       TEXT NOT NULL,
+  prompt     TEXT NOT NULL,
+  enabled    INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  next_run_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS webhook_hooks (
+  id          TEXT PRIMARY KEY,
+  bot_id      INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL DEFAULT 'hook',
+  secret_hash TEXT NOT NULL,
+  enabled     INTEGER NOT NULL DEFAULT 1,
+  hit_count   INTEGER NOT NULL DEFAULT 0,
+  last_used_at TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS activity (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  bot_id     INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  thread_id  INTEGER,
+  kind       TEXT NOT NULL,
+  summary    TEXT NOT NULL,
+  detail     TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS credentials (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   name       TEXT NOT NULL UNIQUE,
@@ -128,6 +160,33 @@ export const queries = {
      ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_at=datetime('now')`
   ),
   deleteCredential: db.prepare('DELETE FROM credentials WHERE name = ?'),
+
+  // Schedules (Phase 3) — persisted jobs that survive restarts
+  listSchedules: db.prepare('SELECT * FROM schedules WHERE bot_id = ? ORDER BY id'),
+  listAllSchedules: db.prepare('SELECT * FROM schedules ORDER BY id'),
+  getSchedule: db.prepare('SELECT * FROM schedules WHERE id = ?'),
+  insertSchedule: db.prepare(
+    'INSERT INTO schedules (bot_id, thread_id, name, kind, spec, prompt, next_run_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ),
+  updateScheduleThread: db.prepare('UPDATE schedules SET thread_id=? WHERE id=?'),
+  setScheduleRun: db.prepare('UPDATE schedules SET last_run_at=?, next_run_at=? WHERE id=?'),
+  patchSchedule: db.prepare('UPDATE schedules SET name=?, kind=?, spec=?, prompt=?, enabled=? WHERE id=?'),
+  setScheduleEnabled: db.prepare('UPDATE schedules SET enabled=? WHERE id=?'),
+  deleteSchedule: db.prepare('DELETE FROM schedules WHERE id = ?'),
+
+  // Webhook hooks (Phase 3) — secret stored as SHA-256 hash only
+  insertHook: db.prepare('INSERT INTO webhook_hooks (id, bot_id, name, secret_hash) VALUES (?, ?, ?, ?)'),
+  listHooks: db.prepare('SELECT id, bot_id, name, enabled, hit_count, last_used_at, created_at FROM webhook_hooks WHERE bot_id = ? ORDER BY id'),
+  listAllHooks: db.prepare('SELECT id, bot_id, name, enabled, hit_count, last_used_at, created_at FROM webhook_hooks ORDER BY id'),
+  getHook: db.prepare('SELECT * FROM webhook_hooks WHERE id = ?'),
+  touchHook: db.prepare("UPDATE webhook_hooks SET hit_count=hit_count+1, last_used_at=strftime('%Y-%m-%d %H:%M:%S','now') WHERE id = ?"),
+  rotateHookSecret: db.prepare('UPDATE webhook_hooks SET secret_hash=? WHERE id = ?'),
+  setHookEnabled: db.prepare('UPDATE webhook_hooks SET enabled=? WHERE id = ?'),
+  deleteHook: db.prepare('DELETE FROM webhook_hooks WHERE id = ?'),
+
+  // Activity / run log (Phase 3)
+  insertActivity: db.prepare('INSERT INTO activity (bot_id, thread_id, kind, summary, detail) VALUES (?, ?, ?, ?, ?)'),
+  listActivity: db.prepare('SELECT * FROM activity WHERE bot_id = ? ORDER BY id DESC LIMIT ?'),
 }
 
 // Any approval cards left pending across a restart can never be decided — close them out.
@@ -136,3 +195,12 @@ export function expireStaleApprovals() {
 }
 
 export { DATA_DIR }
+
+/** Append one row to the per-bot activity / run log. */
+export function logActivity(botId, threadId, kind, summary, detail = null) {
+  try {
+    queries.insertActivity.run(botId, threadId ?? null, kind, String(summary).slice(0, 500), detail ? String(detail).slice(0, 2000) : null)
+  } catch {
+    /* logging must never break a run */
+  }
+}

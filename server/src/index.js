@@ -11,6 +11,10 @@ import { openaiDriver } from './drivers/openai.js'
 import { runAgent, setBroadcaster, decideToolCall, memoryApi, availableTools } from './agent.js'
 import { listToolSummaries, WORKSPACE_DIR } from './tools.js'
 import { listCredentials, setCredential, removeCredential } from './credentials.js'
+import { startScheduler, computeNextRun } from './scheduler.js'
+import { parseNaturalSchedule, looksLikeCron } from './nl_schedule.js'
+import { startWebhookReceiver, createHook, rotateHookSecret } from './webhooks.js'
+import { listIntegrations } from './integrations/index.js'
 
 registerDriver(mockDriver)
 registerDriver(geminiDriver)
@@ -159,7 +163,101 @@ setBroadcaster((data) => {
   for (const client of wss.clients) if (client.readyState === 1) client.send(raw)
 })
 
+// ---- Phase 3: schedules -----------------------------------------------------
+app.get('/api/integrations', (_req, res) => res.json(listIntegrations()))
+
+// Natural language -> cron/interval ("run this every day at 9am" -> 0 9 * * *)
+app.post('/api/schedules/parse', (req, res) => {
+  const parsed = parseNaturalSchedule(req.body?.text)
+  if (!parsed) return res.status(422).json({ error: 'could not parse that into a schedule' })
+  res.json(parsed)
+})
+
+app.get('/api/bots/:id/schedules', (req, res) => {
+  const bot = queries.getBot.get(req.params.id)
+  if (!bot) return res.status(404).json({ error: 'bot not found' })
+  res.json(queries.listSchedules.all(bot.id))
+})
+
+app.post('/api/bots/:id/schedules', (req, res) => {
+  const bot = queries.getBot.get(req.params.id)
+  if (!bot) return res.status(404).json({ error: 'bot not found' })
+  const { name, kind, spec, prompt } = req.body ?? {}
+  let threadId = null
+  if (req.body?.threadId) {
+    const t = queries.getThread.get(req.body.threadId)
+    if (!t || t.bot_id !== bot.id) return res.status(400).json({ error: 'threadId does not belong to this bot' })
+    threadId = t.id
+  }
+  if (!['cron', 'interval'].includes(kind)) return res.status(400).json({ error: 'kind must be cron | interval' })
+  if (kind === 'cron' && !looksLikeCron(spec)) return res.status(400).json({ error: `invalid cron expression: ${spec}` })
+  if (kind === 'interval' && !(Number(spec) >= 1)) return res.status(400).json({ error: 'interval spec must be seconds >= 1' })
+  if (!prompt?.trim()) return res.status(400).json({ error: 'prompt is required' })
+  const next = computeNextRun(kind, spec)
+  if (!next) return res.status(400).json({ error: `schedule never fires with spec: ${spec}` })
+  const r = queries.insertSchedule.run(bot.id, threadId, name?.trim() || (kind === 'cron' ? `cron ${spec}` : `every ${spec}s`), kind, String(spec), prompt.trim(), next.toISOString())
+  res.status(201).json(queries.getSchedule.get(r.lastInsertRowid))
+})
+
+app.patch('/api/schedules/:id', (req, res) => {
+  const s = queries.getSchedule.get(req.params.id)
+  if (!s) return res.status(404).json({ error: 'schedule not found' })
+  if (typeof req.body?.enabled === 'boolean') queries.setScheduleEnabled.run(req.body.enabled ? 1 : 0, s.id)
+  const next = { ...s, ...req.body }
+  if (req.body?.kind !== undefined || req.body?.spec !== undefined) {
+    if (!['cron', 'interval'].includes(next.kind)) return res.status(400).json({ error: 'kind must be cron | interval' })
+    const n = computeNextRun(next.kind, next.spec)
+    if (!n) return res.status(400).json({ error: `schedule never fires with spec: ${next.spec}` })
+    queries.patchSchedule.run(next.name, next.kind, next.spec, next.prompt, queries.getSchedule.get(s.id).enabled, s.id)
+    queries.setScheduleRun.run(null, n.toISOString(), s.id)
+  } else if (req.body?.prompt !== undefined || req.body?.name !== undefined) {
+    queries.patchSchedule.run(next.name, next.kind, next.spec, next.prompt, queries.getSchedule.get(s.id).enabled, s.id)
+  }
+  res.json(queries.getSchedule.get(s.id))
+})
+
+app.delete('/api/schedules/:id', (req, res) => {
+  queries.deleteSchedule.run(req.params.id)
+  res.json({ ok: true })
+})
+
+// ---- Phase 3: webhook hooks (secrets are shown once, stored as SHA-256 only) ----
+app.get('/api/bots/:id/hooks', (req, res) => {
+  const bot = queries.getBot.get(req.params.id)
+  if (!bot) return res.status(404).json({ error: 'bot not found' })
+  res.json(queries.listHooks.all(bot.id))
+})
+
+app.post('/api/bots/:id/hooks', (req, res) => {
+  const bot = queries.getBot.get(req.params.id)
+  if (!bot) return res.status(404).json({ error: 'bot not found' })
+  const { id, secret } = createHook(bot.id, req.body?.name?.trim() || 'hook')
+  res.status(201).json({ ...queries.getHook.get(id), secret, url: `http://127.0.0.1:${process.env.OMB_WEBHOOK_PORT || 8800}/hooks/${id}` })
+})
+
+app.post('/api/hooks/:id/rotate', (req, res) => {
+  const result = rotateHookSecret(req.params.id)
+  if (!result) return res.status(404).json({ error: 'hook not found' })
+  res.json({ ...queries.getHook.get(result.id), secret: result.secret })
+})
+
+app.delete('/api/hooks/:id', (req, res) => {
+  queries.deleteHook.run(req.params.id)
+  res.json({ ok: true })
+})
+
+// ---- Phase 3: activity / run log ----
+app.get('/api/bots/:id/activity', (req, res) => {
+  const bot = queries.getBot.get(req.params.id)
+  if (!bot) return res.status(404).json({ error: 'bot not found' })
+  res.json(queries.listActivity.all(bot.id, Math.min(Number(req.query.limit) || 100, 500)))
+})
+
 const port = Number(process.env.NEOMAUS_PORT || SERVER_PORT_DEFAULT)
 server.listen(port, SERVER_HOST, () => {
   console.log(`NeoMaus harness server → http://${SERVER_HOST}:${port} (drivers: ${listDrivers().map((d) => d.id).join(', ')})`)
 })
+
+// Phase 3 background services: persisted scheduler + isolated webhook receiver.
+startScheduler()
+startWebhookReceiver()
