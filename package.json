@@ -2,7 +2,7 @@
   "name": "neomaus",
   "version": "0.1.0",
   "private": true,
-  "description": "NeoMaus — a local-first desktop AI-agent chat app",
+  "description": "NeoMaus \u2014 a local-first desktop AI-agent chat app",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
@@ -10,7 +10,10 @@
     "dev:server": "pnpm --filter @neomaus/server dev",
     "dev:app": "pnpm --filter @neomaus/app dev",
     "lint": "eslint .",
-    "test": "pnpm --filter @neomaus/server test"
+    "test": "pnpm --filter @neomaus/server test",
+    "dev:desktop": "pnpm --filter @neomaus/desktop dev",
+    "dist": "pnpm --filter @neomaus/server deploy --dir desktop/resources/server && pnpm --filter @neomaus/desktop dist",
+    "predev:desktop": "pnpm --filter @neomaus/server deploy --dir desktop/resources/server"
   },
   "devDependencies": {
     "@eslint/js": "^9.18.0",

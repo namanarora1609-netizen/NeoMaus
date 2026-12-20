@@ -117,6 +117,7 @@ export function seedDefaultBot(engine) {
 export const queries = {
   listBots: db.prepare('SELECT * FROM bots ORDER BY id'),
   getBot: db.prepare('SELECT * FROM bots WHERE id = ?'),
+  getBotByName: db.prepare('SELECT * FROM bots WHERE lower(name) = lower(?) ORDER BY id LIMIT 1'),
   insertBot: db.prepare(
     'INSERT INTO bots (name, avatar, system_prompt, engine, model, tool_permissions) VALUES (?, ?, ?, ?, ?, ?)'
   ),
@@ -185,6 +186,9 @@ export const queries = {
   deleteHook: db.prepare('DELETE FROM webhook_hooks WHERE id = ?'),
 
   // Activity / run log (Phase 3)
+  deleteThreadMessages: db.prepare('DELETE FROM messages WHERE thread_id = ?'),
+  deleteThreadToolCalls: db.prepare('DELETE FROM tool_calls WHERE thread_id = ?'),
+  deleteThread: db.prepare('DELETE FROM threads WHERE id = ?'),
   insertActivity: db.prepare('INSERT INTO activity (bot_id, thread_id, kind, summary, detail) VALUES (?, ?, ?, ?, ?)'),
   listActivity: db.prepare('SELECT * FROM activity WHERE bot_id = ? ORDER BY id DESC LIMIT ?'),
 }

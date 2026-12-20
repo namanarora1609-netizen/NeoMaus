@@ -1,6 +1,9 @@
 // NeoMaus harness server — REST + WebSocket on 127.0.0.1:8799 (localhost only).
 import express from 'express'
 import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { SERVER_HOST, SERVER_PORT_DEFAULT } from '@neomaus/shared'
 import { queries, seedDefaultBot, expireStaleApprovals } from './db.js'
@@ -8,7 +11,7 @@ import { registerDriver, getDriver, listDrivers } from './contracts.js'
 import { mockDriver } from './drivers/mock.js'
 import { geminiDriver } from './drivers/gemini.js'
 import { openaiDriver } from './drivers/openai.js'
-import { runAgent, setBroadcaster, decideToolCall, memoryApi, availableTools } from './agent.js'
+import { runAgent, setBroadcaster, decideToolCall, memoryApi, availableTools, abortThreadRuns } from './agent.js'
 import { listToolSummaries, WORKSPACE_DIR } from './tools.js'
 import { listCredentials, setCredential, removeCredential } from './credentials.js'
 import { startScheduler, computeNextRun } from './scheduler.js'
@@ -66,6 +69,17 @@ app.patch('/api/bots/:id', (req, res) => {
   queries.updateBot.run(next.name, next.avatar, next.system_prompt, next.engine, next.model, perms, bot.id)
   res.json(queries.getBot.get(bot.id))
 })
+// Closing a chat: abort its runs first so nothing keeps writing or hanging.
+app.delete('/api/threads/:id', (req, res) => {
+  const thread = queries.getThread.get(req.params.id)
+  if (!thread) return res.status(404).json({ error: 'thread not found' })
+  abortThreadRuns(thread.id)
+  queries.deleteThreadToolCalls.run(thread.id)
+  queries.deleteThreadMessages.run(thread.id)
+  queries.deleteThread.run(thread.id)
+  res.json({ ok: true })
+})
+
 app.delete('/api/bots/:id', (req, res) => {
   queries.deleteBot.run(req.params.id)
   res.json({ ok: true })
@@ -100,8 +114,14 @@ app.post('/api/threads', (req, res) => {
   const r = queries.insertThread.run(bot.id, title || 'New chat')
   res.status(201).json(queries.getThread.get(r.lastInsertRowid))
 })
-app.get('/api/threads/:id/messages', (req, res) => res.json(queries.listMessages.all(req.params.id)))
-app.get('/api/threads/:id/tool-calls', (req, res) => res.json(queries.listToolCalls.all(req.params.id)))
+app.get('/api/threads/:id/messages', (req, res) => {
+  if (!queries.getThread.get(req.params.id)) return res.status(404).json({ error: 'thread not found' })
+  res.json(queries.listMessages.all(req.params.id))
+})
+app.get('/api/threads/:id/tool-calls', (req, res) => {
+  if (!queries.getThread.get(req.params.id)) return res.status(404).json({ error: 'thread not found' })
+  res.json(queries.listToolCalls.all(req.params.id))
+})
 
 // Post a user message and start a streamed agent run.
 app.post('/api/threads/:id/messages', (req, res) => {
@@ -156,6 +176,16 @@ app.delete('/api/credentials/:name', (req, res) => {
 })
 
 // ---- WebSocket for streaming ----
+// ---- Static UI (packaged desktop app / production) ----
+// In dev the Vite dev server (5173) talks to this API; when app/dist exists
+// (electron-builder build) the same server serves the built UI.
+const DIST_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../app/dist')
+if (fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
+  app.use(express.static(DIST_DIR))
+  app.get(/^\/(?!api\/|ws\b).*/, (_req, res) => res.sendFile(path.join(DIST_DIR, 'index.html')))
+  console.log('serving built UI from', DIST_DIR)
+}
+
 const server = http.createServer(app)
 const wss = new WebSocketServer({ server, path: '/ws' })
 setBroadcaster((data) => {

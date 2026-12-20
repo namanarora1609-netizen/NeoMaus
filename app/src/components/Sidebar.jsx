@@ -1,5 +1,5 @@
 export default function Sidebar({
-  bots, activeBotId, onSelect, onEditBot, onNewBot, onOpenCredentials,
+  bots, activeBotId, onSelect, onEditBot, onNewBot, onOpenCredentials, onOpenSettings,
   threads, activeThreadId, onSelectThread, onNewThread,
 }) {
   return (
@@ -44,8 +44,11 @@ export default function Sidebar({
       )}
 
       <footer className="sidebar-footer">
-        <button className="ghost-btn small" onClick={onOpenCredentials}>🔑 Credentials</button>
-        <span className="footer-note">Phase 3 · schedules, webhooks &amp; apps</span>
+        <div className="footer-buttons">
+          <button className="ghost-btn small" onClick={onOpenCredentials}>🔑 Credentials</button>
+          <button className="ghost-btn small" onClick={onOpenSettings}>⚙ Settings</button>
+        </div>
+        <span className="footer-note">Phase 4 · handoff, packaging &amp; polish</span>
       </footer>
     </aside>
   )

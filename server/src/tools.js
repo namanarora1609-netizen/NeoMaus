@@ -55,7 +55,35 @@ function assertPublicUrl(raw) {
   return url
 }
 
+// Inter-agent handoff (Phase 4): the delegate function lives in agent.js and is
+// injected here to avoid a circular import. agent.js owns the request/response
+// bus; this tool is just the model-facing surface.
+let delegateToBotFn = null
+export function setDelegator(fn) {
+  delegateToBotFn = fn
+}
+
 export const toolRegistry = {
+  ask_bot: {
+    label: 'Ask another bot',
+    description: 'Delegate a question to another bot by name; its reply comes back to you. Use for expertise you lack.',
+    risky: false,
+    argsExample: { bot: 'coder', question: 'How do I reverse a string in JavaScript?' },
+    async run({ bot: name, question }, { depth = 0, excludeBotId }) {
+      if (depth >= 2) throw new Error('handoff depth limit reached (bots cannot chain more than one level)')
+      const target = queries.getBotByName.get(String(name ?? '').trim())
+      if (!target) {
+        const names = queries.listBots.all().map((b) => b.name).join(', ')
+        throw new Error(`no bot named "${name}". Available bots: ${names || '(none)'}`)
+      }
+      if (target.id === excludeBotId) throw new Error('a bot cannot ask itself — answer directly instead')
+      if (!String(question ?? '').trim()) throw new Error('question is required')
+      if (!delegateToBotFn) throw new Error('handoff bus is not ready')
+      const reply = await delegateToBotFn(target, String(question).trim(), depth + 1)
+      return `answer from @${target.name}: ${reply}`
+    },
+  },
+
   shell: {
     label: 'Shell',
     description: 'Run a shell command and return its output.',

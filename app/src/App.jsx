@@ -6,6 +6,8 @@ import BotConfigModal from './components/BotConfigModal.jsx'
 import CredentialsModal from './components/CredentialsModal.jsx'
 import ActivityModal from './components/ActivityModal.jsx'
 import ToolCard from './components/ToolCard.jsx'
+import Onboarding from './components/Onboarding.jsx'
+import SettingsModal from './components/SettingsModal.jsx'
 
 export default function App() {
   const [bots, setBots] = useState([])
@@ -19,8 +21,18 @@ export default function App() {
   const [configBot, setConfigBot] = useState(null) // bot object, or {name:''} for a new bot
   const [showCredentials, setShowCredentials] = useState(false)
   const [showActivity, setShowActivity] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  const [apiError, setApiError] = useState('')
+  const [theme, setTheme] = useState(() => localStorage.getItem('neomaus-theme') || 'dark')
+  const lastUserTextRef = useRef(null)
   const closeStreamRef = useRef(null)
   const bottomRef = useRef(null)
+
+  // Dark / light theme
+  useEffect(() => {
+    document.body.classList.toggle('light', theme === 'light')
+    localStorage.setItem('neomaus-theme', theme)
+  }, [theme])
 
   const activeBot = bots.find((b) => b.id === activeBotId) ?? null
 
@@ -29,7 +41,7 @@ export default function App() {
     api('/bots').then((data) => {
       setBots(data)
       if (data.length) setActiveBotId((cur) => cur ?? data[0].id)
-    })
+    }).catch((err) => setApiError(`Could not reach the NeoMaus server — ${err.message}`))
     api('/drivers').then(setDrivers).catch(() => {})
   }, [])
 
@@ -131,6 +143,7 @@ export default function App() {
     const now = new Date().toISOString()
     const optimistic = { id: `tmp-${Date.now()}`, role: 'user', content: text, created_at: now }
     setMessages((prev) => [...prev, optimistic])
+    lastUserTextRef.current = text
     try {
       const { assistantMessageId } = await api(`/threads/${activeThreadId}/messages`, { method: 'POST', body: { text } })
       setStreamingId(assistantMessageId)
@@ -177,6 +190,7 @@ export default function App() {
         onEditBot={setConfigBot}
         onNewBot={() => setConfigBot({ name: '', avatar: '🤖', system_prompt: '', engine: drivers[0]?.id ?? 'mock', model: '', tool_permissions: {} })}
         onOpenCredentials={() => setShowCredentials(true)}
+        onOpenSettings={() => setShowSettings(true)}
         threads={threads}
         activeThreadId={activeThreadId}
         onSelectThread={setActiveThreadId}
@@ -196,9 +210,19 @@ export default function App() {
               <div className="header-actions">
                 <button className="ghost-btn small" onClick={() => setShowActivity(true)} title="Runs, webhooks and tool calls">📊 Activity</button>
                 <button className="ghost-btn small" onClick={() => setConfigBot(activeBot)} title="Configure this bot">⚙ Configure</button>
+                <button className="ghost-btn small" onClick={() => setShowSettings(true)} title="Theme, API keys and server info">⚙ Settings</button>
               </div>
             </header>
 
+            {apiError && (
+              <div className="error-banner">
+                <span>⚠️ {apiError}</span>
+                <span className="banner-actions">
+                  <button className="ghost-btn small" onClick={() => { setApiError(''); api('/bots').then((d) => setBots(d)).catch((e) => setApiError(e.message)) }}>Retry</button>
+                  <button className="icon-btn" onClick={() => setApiError('')}>✕</button>
+                </span>
+              </div>
+            )}
             <div className="thread">
               {timeline.length === 0 ? (
                 <div className="empty-state">
@@ -209,10 +233,15 @@ export default function App() {
               ) : (
                 timeline.map((item) =>
                   item.kind === 'msg' ? (
-                    <div key={item.id} className={`msg ${item.msg.role}${item.msg.id === streamingId ? ' streaming' : ''}`}>
+                    <div key={item.id} className={`msg ${item.msg.role}${item.msg.id === streamingId ? ' streaming' : ''}${String(item.msg.content).startsWith('⚠️') ? ' errored' : ''}`}>
                       <div className="msg-content">
                         {item.msg.content || (item.msg.role === 'assistant' && item.msg.id === streamingId ? '▍' : '')}
                       </div>
+                      {String(item.msg.content).startsWith('⚠️') && lastUserTextRef.current && (
+                        <div className="msg-recover">
+                          <button className="ghost-btn small" onClick={() => sendMessage(lastUserTextRef.current)}>↻ Retry last message</button>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <ToolCard key={item.id} call={item.call} />
@@ -232,6 +261,17 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {!localStorage.getItem('neomaus-onboarded') && (
+        <Onboarding
+          onDone={(bot) => { setBots([bot]); setActiveBotId(bot.id) }}
+          onSkip={() => localStorage.setItem('neomaus-onboarded', '1')}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal theme={theme} onTheme={setTheme} onClose={() => setShowSettings(false)} />
+      )}
 
       {configBot && (
         <BotConfigModal

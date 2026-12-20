@@ -1,0 +1,30 @@
+# Phase 4 packaging: mac (dmg), Windows (NSIS), Linux (deb + rpm).
+# The harness server ships inside the app as an extraResource and is spawned
+# by the Electron shell using Electron's own Node runtime (node:sqlite needs
+# Node >= 22.5, so Electron >= 35 is required).
+appId: app.neomaus.desktop
+productName: NeoMaus
+directories:
+  output: dist
+  buildResources: build
+files:
+  - main.js
+  - package.json
+extraResources:
+  # Pruned copy of the server produced by `pnpm --filter @neomaus/server deploy --dir desktop/resources/server`
+  - from: resources/server
+    to: server
+mac:
+  target: dmg
+  category: public.app-category.productivity
+  identity: null
+win:
+  target: nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  target:
+    - deb
+    - rpm
+  category: Utility

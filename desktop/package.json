@@ -2,7 +2,18 @@
   "name": "@neomaus/desktop",
   "version": "0.1.0",
   "private": true,
-  "type": "module",
   "license": "Apache-2.0",
-  "description": "Electron shell scaffold — packaging (dmg/installer/deb/rpm) arrives in Phase 4"
+  "main": "main.js",
+  "scripts": {
+    "dev": "electron .",
+    "dist": "electron-builder",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux"
+  },
+  "devDependencies": {
+    "electron": "^35",
+    "electron-builder": "^25.1.8"
+  },
+  "type": "module"
 }

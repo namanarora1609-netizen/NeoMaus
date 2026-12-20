@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api.js'
 
-const TOOL_ICONS = { shell: '⌨️', file_read: '📄', file_write: '✏️', file_delete: '🗑', web_fetch: '🌐', web_search: '🔍', memory_save: '🧠', memory_recall: '🧠' }
+const TOOL_ICONS = { shell: '⌨️', file_read: '📄', file_write: '✏️', file_delete: '🗑', web_fetch: '🌐', web_search: '🔍', memory_save: '🧠', memory_recall: '🧠', ask_bot: '🤝' }
 const STATUS_LABEL = { pending: 'Needs your approval', approved: 'Running…', done: 'Done', denied: 'Denied', failed: 'Failed' }
 
 function argsPreview(args) {
@@ -41,7 +41,9 @@ export default function ToolCard({ call, onDecided }) {
     <div className={`tool-card ${status}`}>
       <div className="tool-card-head">
         <span className="tool-icon">{TOOL_ICONS[call.tool] ?? '🔧'}</span>
-        <span className="tool-name">{call.tool}</span>
+        <span className="tool-name">
+          {call.tool === 'ask_bot' && args?.bot ? `asked @${args.bot}` : call.tool}
+        </span>
         <span className={`tool-status ${status}`}>{STATUS_LABEL[status] ?? status}</span>
       </div>
 

@@ -4,6 +4,29 @@ A local-first desktop AI-agent chat app. Phase 1: monorepo skeleton, chat UI,
 one streaming agent engine behind a Driver interface, and SQLite persistence.
 Inspired by OpenMausBot, rebuilt from scratch in plain JavaScript.
 
+## What Phase 4 adds
+
+- **Inter-agent handoff** — a bot can delegate a question to another bot (`ask_bot` tool, internal request/response bus). The handoff shows inline in the thread ("asked @coder 🤝"), the answer comes back into the delegating bot's reply, self-handoffs and loops are blocked, and answering bots log it in their activity.
+- **Parallel sessions** — every agent run is owned by the harness server and abortable: multiple bots stream at the same time without cross-talk, and closing/deleting one chat aborts only its own runs (pending approval cards settle automatically) while every other bot keeps going.
+- **Electron packaging** — `desktop/` shell + `electron-builder.yml` (mac dmg, Windows NSIS, Linux deb/rpm). The harness server ships inside the installer and is spawned with Electron's own Node runtime. Dev: `pnpm dev:server` + `pnpm dev:desktop`; production UI is served by the same server from `app/dist`. Smoke test: `NEOMAUS_SMOKE=1 xvfb-run electron . --no-sandbox` opens the window, screenshots it and prints `SMOKE OK`.
+- **Polish** — first-run onboarding (choose AI access → paste key into the write-only vault → name your first bot), settings page (dark/light theme, key status, server info), recoverable error states with a retry button and a connection banner.
+
+### Quickstart
+
+```bash
+pnpm install
+pnpm dev          # API + webhooks + Vite UI (mock engine, no keys needed)
+```
+
+Open http://localhost:5173 (or http://127.0.0.1:8799 for the built UI). Pick the mock engine to try everything locally; add a Gemini/OpenAI key in Settings (write-only) when you want a real model.
+
+| | |
+|---|---|
+| ![onboarding](docs/screenshots/11-onboarding.png) | ![handoff](docs/screenshots/13-handoff-electron.png) |
+| ![approval](docs/screenshots/02-approval-card.png) | ![schedules](docs/screenshots/08-schedules-editor.png) |
+| ![webhook secret](docs/screenshots/09-webhook-secret-reveal.png) | ![activity](docs/screenshots/10-activity-log.png) |
+| ![settings](docs/screenshots/12-settings.png) | ![electron](docs/screenshots/14-electron-smoke.png) |
+
 ## What Phase 3 adds
 
 - **Scheduler** — natural language ("run this every day at 9am") parses to cron with a live preview; intervals ("every 30 seconds") supported; manual editor per bot; jobs persist in SQLite and fire with an atomic claim (no double-runs); each run posts into the bot's thread and streams like chat.
@@ -113,6 +136,7 @@ packages/shared/     Shared constants
 
 - ~~**Phase 2** — per-bot config, tools, permission broker (inline approve/reject), write-only credential vault, per-bot memory~~ ✅
 - ~~**Phase 3** — schedules (natural language → cron), isolated webhook receiver, GitHub integration, run log~~ ✅
+- ~~**Phase 4** — inter-agent handoff, parallel sessions, Electron packaging, onboarding/settings/dark mode polish~~ ✅
 - **Phase 3** — natural-language schedules, webhook receiver, first connected app (GitHub), run log
 - **Phase 4** — multi-agent handoff, parallel sessions, Electron packaging, polish
 

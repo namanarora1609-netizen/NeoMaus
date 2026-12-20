@@ -5,7 +5,7 @@
 // decision. A denial feeds a "user denied" result back to the model instead of
 // crashing the run.
 // ---------------------------------------------------------------------------
-import { queries, db } from './db.js'
+import { queries, db, logActivity } from './db.js'
 import { getDriver } from './contracts.js'
 import { getTool } from './tools.js'
 import { TOOL_MODES, WS_EVENTS } from '@neomaus/shared'
@@ -38,6 +38,52 @@ export function decideToolCall(toolCallId, decision, editedArgs) {
     queries.updateToolCallStatus.run(decision === 'denied' ? 'denied' : 'approved', 'stale decision', toolCallId)
   }
   return queries.getToolCall.get(toolCallId)
+}
+
+// ---- Inter-agent handoff bus -----------------------------------------------
+// A bot delegates a question to another bot: request/response, no streaming,
+// no tools on the target side (so handoffs can never recurse through tools).
+export async function delegateToBot(target, question, depth = 1) {
+  if (depth >= 3) throw new Error('handoff depth limit reached')
+  const driver = getDriver(target.engine)
+  const system = `${target.system_prompt || ''}${memoryBlock(target.id)}`.trim() || null
+  const model = target.model || driver.defaultModel
+  let reply = ''
+  for await (const token of driver.stream({
+    system,
+    messages: [{ role: 'user', content: `[Delegated question from another bot] ${question}` }],
+    model,
+  })) {
+    reply += token
+  }
+  const { visible } = extractToolCalls(reply)
+  const answer = (visible || reply).slice(0, 4000)
+  logActivity(target.id, null, 'handoff', 'Answered a delegated question from another bot', question.slice(0, 200))
+  return answer || '(no answer)'
+}
+
+// ---- Run registry: abortable, parallel-safe ---------------------------------
+// The harness server owns every run. Closing/deleting one chat aborts only the
+// runs on that thread; every other running bot keeps streaming.
+const activeRuns = new Map() // threadId -> AbortController
+
+export function abortThreadRuns(threadId) {
+  const id = Number(threadId)
+  const controller = activeRuns.get(id)
+  if (controller) controller.abort()
+  // Settle approval cards waiting on this thread so no run hangs forever.
+  for (const [toolCallId, resolve] of [...pendingApprovals]) {
+    const row = queries.getToolCall.get(toolCallId)
+    if (row && row.thread_id === id) {
+      pendingApprovals.delete(toolCallId)
+      resolve('denied')
+      queries.updateToolCallStatus.run('denied', 'chat closed', toolCallId)
+    }
+  }
+}
+
+export function runningThreadIds() {
+  return [...activeRuns.keys()]
 }
 
 // ---- Per-bot tool availability ---------------------------------------------
@@ -94,7 +140,17 @@ function extractToolCalls(text) {
 }
 
 // ---- Main loop ---------------------------------------------------------------
-export async function runAgent(thread, assistantMessage, { source: _source = 'chat' } = {}) {
+export async function runAgent(thread, assistantMessage, { source: _source = 'chat', depth = 0 } = {}) {
+  const controller = new AbortController()
+  activeRuns.set(thread.id, controller)
+  try {
+    return await runAgentInner(thread, assistantMessage, { depth, signal: controller.signal })
+  } finally {
+    activeRuns.delete(thread.id)
+  }
+}
+
+async function runAgentInner(thread, assistantMessage, { depth = 0, signal }) {
   const bot = queries.getBot.get(thread.bot_id)
   const history = queries.listMessages.all(thread.id)
   const messages = history
@@ -124,7 +180,8 @@ export async function runAgent(thread, assistantMessage, { source: _source = 'ch
   try {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       let roundText = ''
-      for await (const token of driver.stream({ system, messages, model, signal: undefined })) {
+      if (signal?.aborted) return full
+      for await (const token of driver.stream({ system, messages, model, signal })) {
         roundText += token
         full += token
         sinceFlush += token.length
@@ -133,7 +190,7 @@ export async function runAgent(thread, assistantMessage, { source: _source = 'ch
       flush()
 
       const { calls } = extractToolCalls(roundText)
-      if (!calls.length) break // plain reply — run finished
+      if (!calls.length || signal?.aborted) break // plain reply — run finished
 
       // Hide the raw ⟦TOOL⟧ markers in the UI; cards carry the details instead.
       const visibleSoFar = extractToolCalls(full).visible
@@ -142,7 +199,7 @@ export async function runAgent(thread, assistantMessage, { source: _source = 'ch
       queries.updateMessage.run(visibleSoFar, assistantMessage.id)
 
       for (const call of calls) {
-        const result = await executeCall({ thread, bot, assistantMessage, call, tools })
+        const result = await executeCall({ thread, bot, assistantMessage, call, tools, depth, signal })
         messages.push({ role: 'user', content: `[Tool result — ${call.tool}]\n${result}` })
       }
       full += '\n'
@@ -158,7 +215,7 @@ export async function runAgent(thread, assistantMessage, { source: _source = 'ch
 }
 
 // Gate + run one tool call; returns the result text to feed back to the model.
-async function executeCall({ thread, bot, assistantMessage, call, tools }) {
+async function executeCall({ thread, bot, assistantMessage, call, tools, depth = 0, signal }) {
   if (!tools.includes(call.tool)) {
     return `Tool "${call.tool}" is not available to this bot. Available: ${tools.join(', ') || '(none)'}.`
   }
@@ -199,7 +256,7 @@ async function executeCall({ thread, bot, assistantMessage, call, tools }) {
 
   emit('approved', null)
   try {
-    const output = await getTool(call.tool).run(call.args ?? {}, { bot, signal: undefined })
+    const output = await getTool(call.tool).run(call.args ?? {}, { bot, signal, threadId: thread.id, depth, excludeBotId: bot.id })
     queries.updateToolCallStatus.run('done', output, toolCallId)
     emit('done', output)
     return output || '(no output)'
@@ -212,10 +269,14 @@ async function executeCall({ thread, bot, assistantMessage, call, tools }) {
 }
 
 function fail(threadId, messageId, err) {
+  if (err?.name === 'AbortError') return // run was cancelled — chat was closed
   const message = err?.message || String(err)
   queries.updateMessage.run(`⚠️ ${message}`, messageId)
   broadcast({ type: WS_EVENTS.ERROR, threadId, messageId, error: message })
 }
+
+import { setDelegator } from './tools.js'
+setDelegator((target, question, depth) => delegateToBot(target, question, depth))
 
 // Memory helpers used by the REST API.
 export const memoryApi = {

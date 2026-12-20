@@ -163,6 +163,69 @@ assert(ghTool && ghTool.label.includes('GitHub'), 'GitHub integration tool regis
 const integrations = await get('/integrations')
 assert(integrations.some((i) => i.id === 'github' && i.tools.length >= 2), 'integrations endpoint lists the GitHub app')
 
+// ---- Phase 4: inter-agent handoff ----
+const coderName = `coder-${Date.now()}`
+const coderBot = await post('/bots', { name: coderName, avatar: '🦉', system_prompt: 'You are a terse coding helper.', engine: 'mock', tool_permissions: {} }).then((r) => r.json())
+assert(coderBot.id > 0, 'second bot created for handoff')
+
+const handoffThread = await post('/threads', { botId: bot.id }).then((r) => r.json())
+await post(`/threads/${handoffThread.id}/messages`, { text: `ask ${coderName} to introduce himself in one sentence` })
+await sleep(3000)
+const hCalls = await get(`/threads/${handoffThread.id}/tool-calls`)
+const ask = hCalls.find((c) => c.tool === 'ask_bot')
+assert(ask && ask.status === 'done', 'ask_bot handoff ran automatically (no approval needed)')
+assert(ask.result.includes(`answer from @${coderName}`), `handoff reply captured: ${ask.result.slice(0, 50)}`)
+const hMsgs = await get(`/threads/${handoffThread.id}/messages`)
+assert(hMsgs.some((m) => m.role === 'assistant' && m.content.length > 0), 'delegating bot answers using the reply')
+assert(ask.result.includes(coderName), 'handoff is visible in the thread ("asked @coder")')
+const hActivity = await get(`/bots/${coderBot.id}/activity`)
+assert(hActivity.some((a) => a.kind === 'handoff'), 'handoff logged in the answering bot\'s activity')
+
+await post(`/threads/${handoffThread.id}/messages`, { text: 'ask ' + bot.name + ' to introduce himself' })
+await sleep(2000)
+const selfCalls = (await get(`/threads/${handoffThread.id}/tool-calls`)).filter((c) => c.tool === 'ask_bot')
+const selfCall = selfCalls.at(-1)
+assert(selfCall && selfCall.status === 'failed' && selfCall.result.includes('cannot ask itself'), 'a bot cannot hand off to itself (fails gracefully)')
+
+// ---- Phase 4: parallel runs don't block each other ----
+const tA = await post('/threads', { botId: bot.id }).then((r) => r.json())
+const tB = await post('/threads', { botId: coderBot.id }).then((r) => r.json())
+await Promise.all([
+  post(`/threads/${tA.id}/messages`, { text: 'Hello Neo, are you there?' }),
+  post(`/threads/${tB.id}/messages`, { text: 'Parallel ping from the other bot.' }),
+])
+await sleep(3000)
+const msgsA = await get(`/threads/${tA.id}/messages`)
+const msgsB = await get(`/threads/${tB.id}/messages`)
+assert(msgsA.some((m) => m.role === 'assistant' && m.content.length > 10), 'run A completed')
+assert(msgsB.some((m) => m.role === 'assistant' && m.content.length > 10), 'run B completed while A was streaming')
+assert(msgsA.every((m) => !m.content.includes('Parallel ping')) && msgsB.every((m) => !m.content.includes('Hello Neo')), 'no cross-talk between parallel threads')
+
+// ---- Phase 4: closing a chat aborts its run but never kills another ----
+const tC = await post('/threads', { botId: bot.id }).then((r) => r.json())
+const del = await post(`/threads/${tC.id}/messages`, { text: 'Hello Neo, are you there?' })
+assert(del.ok, 'run started on thread C')
+const delRes = await fetch(`${BASE}/api/threads/${tC.id}`, { method: 'DELETE' })
+assert(delRes.status === 200, 'closing a chat (thread delete) returns ok')
+const gone = await fetch(`${BASE}/api/threads/${tC.id}/messages`)
+assert(gone.status === 404, 'deleted chat and its messages are gone')
+const msgsB2 = await get(`/threads/${tB.id}/messages`)
+await post(`/threads/${tB.id}/messages`, { text: 'Still there after a chat was closed?' })
+await sleep(2500)
+const msgsB3 = await get(`/threads/${tB.id}/messages`)
+assert(msgsB3.length > msgsB2.length, 'other bots keep running after a chat is closed')
+await fetch(`${BASE}/api/threads/${tB.id}`, { method: 'DELETE' })
+await fetch(`${BASE}/api/threads/${tA.id}`, { method: 'DELETE' })
+
+// ---- Phase 4: served UI (production packaging path) ----
+const rootPage = await fetch(`${BASE}/`)
+if (rootPage.status === 200) {
+  const html = await rootPage.text()
+  assert(html.includes('id="root"'), 'built UI is served by the harness server (desktop packaging path)')
+} else {
+  console.log('ok - (app/dist not built; static serving skipped)')
+}
+
 console.log('\nE2E PASS ✅')
 ws.close()
 process.exit(0)

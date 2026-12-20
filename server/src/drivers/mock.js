@@ -2,7 +2,7 @@
 // Lets you run the whole app end to end for development and tests.
 // It also plays along with the tool protocol so the tools + permission
 // broker + memory pipeline can be verified without a real model.
-const ALL_TOOLS = ['shell', 'file_read', 'file_write', 'file_delete', 'web_fetch', 'web_search', 'memory_save', 'memory_recall', 'github_list_issues', 'github_get_repo']
+const ALL_TOOLS = ['shell', 'file_read', 'file_write', 'file_delete', 'web_fetch', 'web_search', 'memory_save', 'memory_recall', 'github_list_issues', 'github_get_repo', 'ask_bot']
 
 // Pick a plausible tool call for a request, so demos/tests work offline.
 function decideCall(text, toolResultSeen) {
@@ -29,6 +29,13 @@ function decideCall(text, toolResultSeen) {
   }
   if (/(what do you (remember|know)|recall|my memories)/.test(t)) {
     return { tool: 'memory_recall', args: { query: '' } }
+  }
+  const handoff = t.match(/ask (?:the bot |@)?([\w.-]+) (?:to |about )?(.+)?/)
+  if (handoff && !['me', 'user', 'the'].includes(handoff[1])) {
+    return {
+      tool: 'ask_bot',
+      args: { bot: handoff[1], question: (handoff[2] || 'Introduce yourself in one short sentence.').trim() },
+    }
   }
   if (/(list|show).*(issues)|github issues/.test(t)) {
     return { tool: 'github_list_issues', args: { owner: 'namanarora1609-netizen', repo: 'NeoMaus', state: 'open' } }
