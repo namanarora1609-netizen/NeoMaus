@@ -226,6 +226,40 @@ if (rootPage.status === 200) {
   console.log('ok - (app/dist not built; static serving skipped)')
 }
 
+// ---- Phase 5: CLI drivers (gemini-cli, opencode, claude-code) ----
+const STUBS = '/tmp/neomaus-cli-stubs'
+const drivers5 = await get('/drivers')
+const engineIds = drivers5.map((d) => d.id)
+assert(['gemini-cli', 'opencode', 'claude-code'].every((e) => engineIds.includes(e)), 'all three CLI engines registered')
+const cliMeta = drivers5.find((d) => d.id === 'claude-code')
+assert(cliMeta.cli && cliMeta.cli.installHint.includes('claude-code'), 'CLI driver exposes install hint + detection metadata')
+
+const claudeBot = await post('/bots', { name: `claudey-${Date.now()}`, engine: 'claude-code', cli_options: { bin: `${STUBS}/fake-claude.sh`, cwd: '/tmp', approval_mode: 'plan' } }).then((r) => r.json())
+const t5a = await post('/threads', { botId: claudeBot.id }).then((r) => r.json())
+await post(`/threads/${t5a.id}/messages`, { text: 'read the demo file' })
+await sleep(3500)
+const msgs5 = await get(`/threads/${t5a.id}/messages`)
+assert(msgs5.some((m) => m.role === 'assistant' && m.content.includes('Hello from fake claude')), 'claude-code streams stream-json output into the thread')
+const calls5 = await get(`/threads/${t5a.id}/tool-calls`)
+assert(calls5.some((c) => c.tool === 'Read' && c.status === 'done'), 'CLI tool_use surfaces as an informational tool card')
+const act5 = await get(`/bots/${claudeBot.id}/activity`)
+assert(act5.some((a) => a.kind === 'cli'), 'CLI stderr lands in the activity log')
+
+const gemBot = await post('/bots', { name: `gemmy-${Date.now()}`, engine: 'gemini-cli', cli_options: { bin: `${STUBS}/fake-gemini.sh` } }).then((r) => r.json())
+const t5b = await post('/threads', { botId: gemBot.id }).then((r) => r.json())
+await post(`/threads/${t5b.id}/messages`, { text: 'say hi' })
+await sleep(2500)
+const msgs5b = await get(`/threads/${t5b.id}/messages`)
+assert(msgs5b.some((m) => m.role === 'assistant' && m.content.includes('gemini stub says hi')), 'gemini-cli streams plain-text output into the thread')
+
+const openBot = await post('/bots', { name: `oppy-${Date.now()}`, engine: 'opencode', cli_options: { bin: '/nonexistent/opencode-fake' } }).then((r) => r.json())
+const t5c = await post('/threads', { botId: openBot.id }).then((r) => r.json())
+await post(`/threads/${t5c.id}/messages`, { text: 'anything' })
+await sleep(1500)
+const msgs5c = await get(`/threads/${t5c.id}/messages`)
+assert(msgs5c.some((m) => m.role === 'assistant' && String(m.content).startsWith('⚠️')), 'missing CLI binary fails recoverably (⚠️ message, no crash)')
+assert((await get('/health')).ok === true, 'server healthy after CLI failure')
+
 console.log('\nE2E PASS ✅')
 ws.close()
 process.exit(0)

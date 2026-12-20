@@ -143,3 +143,23 @@ packages/shared/     Shared constants
 ## License
 
 [Apache-2.0](LICENSE)
+
+## What Phase 5 adds — CLI drivers
+
+Run external coding CLIs as bot engines. Three adapters ship out of the box:
+
+| Engine | Binary | Install |
+|---|---|---|
+| `gemini-cli` | `gemini` | `npm i -g @google/gemini-cli` |
+| `opencode` | `opencode` | `npm i -g opencode-ai@latest` |
+| `claude-code` | `claude` | `npm i -g @anthropic-ai/claude-code` |
+
+- The engine picker shows each CLI's detection status (✓ detected / not installed) with its install hint.
+- Per-CLI config per bot: binary path override, working directory, approval mode (`safe` / `acceptEdits` / `auto`, mapped to e.g. `gemini --yolo` and `claude --permission-mode plan|bypassPermissions`), extra flags, and env vars.
+- Output streams into the chat token by token; the CLIs' own tool use is surfaced as informational tool cards, and stderr goes to the activity log.
+- Missing binaries fail recoverably (⚠️ message, no crash). Tests use stub binaries, so no real CLI is needed.
+
+| Screenshot | Shows |
+|---|---|
+| `docs/screenshots/16-cli-engine-picker.png` | Engine picker with CLI drivers + per-CLI options |
+| `docs/screenshots/15-cli-streaming-reply.png` | Streaming reply from a CLI bot with its tool card |

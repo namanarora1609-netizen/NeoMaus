@@ -41,5 +41,12 @@ export function getDriver(id) {
 }
 
 export function listDrivers() {
-  return [...drivers.values()].map(({ id, label, defaultModel }) => ({ id, label, defaultModel }))
+  return [...drivers.values()].map((d) => ({
+    id: d.id,
+    label: d.label,
+    defaultModel: d.defaultModel,
+    ...(d.cli
+      ? { cli: { bin: d.cli.bin, installHint: d.cli.installHint, detected: d.cli.detect() } }
+      : {}),
+  }))
 }

@@ -53,6 +53,7 @@ export async function delegateToBot(target, question, depth = 1) {
     system,
     messages: [{ role: 'user', content: `[Delegated question from another bot] ${question}` }],
     model,
+    meta: { bot: target },
   })) {
     reply += token
   }
@@ -177,11 +178,23 @@ async function runAgentInner(thread, assistantMessage, { depth = 0, signal }) {
     }
   }
 
+  // CLI drivers surface their own tool use as informational cards.
+  const logToolCard = (tool, args, output = '') => {
+    try {
+      const r = queries.insertToolCall.run(thread.id, bot.id, assistantMessage.id, String(tool).slice(0, 80), JSON.stringify(args ?? {}), 'done')
+      queries.updateToolCallStatus.run('done', String(output ?? '').slice(0, 2000), r.lastInsertRowid)
+      broadcast({ type: WS_EVENTS.TOOL, threadId: thread.id, call: queries.getToolCall.get(r.lastInsertRowid) })
+      logActivity(bot.id, thread.id, 'tool', `${tool} (via CLI)`, JSON.stringify(args ?? {}))
+    } catch {
+      /* non-fatal */
+    }
+  }
+
   try {
     for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
       let roundText = ''
       if (signal?.aborted) return full
-      for await (const token of driver.stream({ system, messages, model, signal })) {
+      for await (const token of driver.stream({ system, messages, model, signal, meta: { thread, bot, assistantMessage, logTool: logToolCard } })) {
         roundText += token
         full += token
         sinceFlush += token.length

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api.js'
 
-const EMPTY = { name: '', avatar: '🤖', system_prompt: '', engine: 'mock', model: '', tool_permissions: {} }
+const EMPTY = { name: '', avatar: '🤖', system_prompt: '', engine: 'mock', model: '', tool_permissions: {}, cli_options: {} }
 
 function SchedulesSection({ bot }) {
   const [schedules, setSchedules] = useState([])
@@ -149,6 +149,7 @@ export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDelet
       setForm({
         name: bot.name, avatar: bot.avatar, system_prompt: bot.system_prompt,
         engine: bot.engine, model: bot.model, tool_permissions: JSON.parse(bot.tool_permissions || '{}'),
+        cli_options: (() => { try { return JSON.parse(bot.cli_options || '{}') } catch { return {} } })(),
       })
       api(`/bots/${bot.id}/tools`).then(setTools).catch(() => {})
       api(`/bots/${bot.id}/memories`).then(setMemories).catch(() => {})
@@ -156,6 +157,8 @@ export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDelet
   }, [bot])
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
+  const setCli = (key) => (e) =>
+    setForm((f) => ({ ...f, cli_options: { ...f.cli_options, [key]: e.target.value } }))
   const setPerm = (toolId, mode) =>
     setForm((f) => ({ ...f, tool_permissions: { ...f.tool_permissions, [toolId]: mode } }))
 
@@ -213,7 +216,11 @@ export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDelet
             <label className="field">
               <span>Engine</span>
               <select value={form.engine} onChange={set('engine')}>
-                {drivers.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                {drivers.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.label}{d.cli ? (d.cli.detected ? ' — ✓ detected' : ' — not installed') : ''}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="field">
@@ -222,6 +229,41 @@ export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDelet
                 placeholder={selectedDriver ? selectedDriver.defaultModel : 'default'} />
             </label>
           </div>
+
+            {selectedDriver?.cli && (
+              <div className="cli-section">
+                <div className="field-hint">
+                  {selectedDriver.cli.detected
+                    ? `✓ ${selectedDriver.cli.bin} found on PATH`
+                    : `⚠️ ${selectedDriver.cli.bin} not installed — install: ${selectedDriver.cli.installHint} (or set a custom binary path below)`}
+                </div>
+                <div className="field-row">
+                  <label className="field">
+                    <span>Binary path (override)</span>
+                    <input value={form.cli_options.bin || ''} onChange={setCli('bin')} placeholder={`/usr/local/bin/${selectedDriver.cli.bin}`} />
+                  </label>
+                  <label className="field">
+                    <span>Working directory (cwd)</span>
+                    <input value={form.cli_options.cwd || ''} onChange={setCli('cwd')} placeholder="~/projects/my-app" />
+                  </label>
+                </div>
+                <div className="field-row">
+                  <label className="field">
+                    <span>Approval mode</span>
+                    <select value={form.cli_options.approval_mode || 'safe'} onChange={setCli('approval_mode')}>
+                      <option value="safe">Safe — plan/ask, minimal edits</option>
+                      <option value="acceptEdits">Accept edits</option>
+                      <option value="auto">Auto — run tools without asking</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Extra CLI flags</span>
+                    <input value={form.cli_options.extra_args || ''} onChange={setCli('extra_args')} placeholder="--max-turns 20" />
+                  </label>
+                </div>
+                <p className="field-hint">CLI tools run under the CLI's own approvals; its tool use shows here as cards and its stderr goes to the activity log.</p>
+              </div>
+            )}
 
           <div className="field">
             <span>Tool permissions</span>

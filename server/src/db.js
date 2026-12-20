@@ -101,6 +101,13 @@ try {
   /* column already present */
 }
 
+// Phase 5: per-CLI configuration (bin override, cwd, approval mode, extra args, env).
+try {
+  db.exec("ALTER TABLE bots ADD COLUMN cli_options TEXT NOT NULL DEFAULT '{}'")
+} catch {
+  /* column already present */
+}
+
 // Seed one default bot (and its first thread) on a fresh install.
 export function seedDefaultBot(engine) {
   const row = db.prepare('SELECT id FROM bots LIMIT 1').get()
@@ -119,10 +126,10 @@ export const queries = {
   getBot: db.prepare('SELECT * FROM bots WHERE id = ?'),
   getBotByName: db.prepare('SELECT * FROM bots WHERE lower(name) = lower(?) ORDER BY id LIMIT 1'),
   insertBot: db.prepare(
-    'INSERT INTO bots (name, avatar, system_prompt, engine, model, tool_permissions) VALUES (?, ?, ?, ?, ?, ?)'
+    'INSERT INTO bots (name, avatar, system_prompt, engine, model, tool_permissions, cli_options) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ),
   updateBot: db.prepare(
-    'UPDATE bots SET name=?, avatar=?, system_prompt=?, engine=?, model=?, tool_permissions=? WHERE id=?'
+    'UPDATE bots SET name=?, avatar=?, system_prompt=?, engine=?, model=?, tool_permissions=?, cli_options=? WHERE id=?'
   ),
   deleteBot: db.prepare('DELETE FROM bots WHERE id = ?'),
 

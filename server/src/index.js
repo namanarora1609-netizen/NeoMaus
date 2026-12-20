@@ -8,6 +8,7 @@ import { WebSocketServer } from 'ws'
 import { SERVER_HOST, SERVER_PORT_DEFAULT } from '@neomaus/shared'
 import { queries, seedDefaultBot, expireStaleApprovals } from './db.js'
 import { registerDriver, getDriver, listDrivers } from './contracts.js'
+import { makeCliDrivers } from './cli-driver.js'
 import { mockDriver } from './drivers/mock.js'
 import { geminiDriver } from './drivers/gemini.js'
 import { openaiDriver } from './drivers/openai.js'
@@ -22,6 +23,8 @@ import { listIntegrations } from './integrations/index.js'
 registerDriver(mockDriver)
 registerDriver(geminiDriver)
 registerDriver(openaiDriver)
+// Phase 5: external coding CLIs as engines (auto-detected on PATH).
+for (const cliDriver of makeCliDrivers()) registerDriver(cliDriver)
 
 // The seeded default bot uses the first engine with credentials available.
 const forcedDriver = process.env.NEOMAUS_DRIVER
@@ -39,6 +42,27 @@ app.get('/api/workspace', (_req, res) => res.json({ dir: WORKSPACE_DIR }))
 
 // ---- Bots ----
 const TOOL_MODES = ['off', 'ask', 'auto']
+// Phase 5: per-CLI config (bin, cwd, approval mode, extra args, env).
+function sanitizeCliOptions(raw) {
+  if (raw === undefined || raw === null) return '{}'
+  let src = raw
+  if (typeof src === 'string') {
+    try { src = JSON.parse(src) } catch { return '{}' }
+  }
+  if (typeof src !== 'object' || !src) return '{}'
+  const clean = {}
+  for (const key of ['bin', 'cwd', 'approval_mode', 'extra_args']) {
+    if (typeof src[key] === 'string' && src[key].trim()) clean[key] = src[key].trim().slice(0, 500)
+  }
+  if (src.env && typeof src.env === 'object') {
+    clean.env = {}
+    for (const [k, v] of Object.entries(src.env)) {
+      if (typeof v === 'string') clean.env[String(k).slice(0, 80)] = v.slice(0, 500)
+    }
+  }
+  return JSON.stringify(clean)
+}
+
 function sanitizePermissions(raw) {
   const perms = typeof raw === 'object' && raw ? raw : {}
   const clean = {}
@@ -54,7 +78,8 @@ app.post('/api/bots', (req, res) => {
   if (!name) return res.status(400).json({ error: 'name is required' })
   if (engine && !listDrivers().some((d) => d.id === engine)) return res.status(400).json({ error: `unknown engine: ${engine}` })
   const r = queries.insertBot.run(
-    name, avatar || '🤖', system_prompt || '', engine || 'mock', model || '', sanitizePermissions(tool_permissions)
+    name, avatar || '🤖', system_prompt || '', engine || 'mock', model || '', sanitizePermissions(tool_permissions),
+    sanitizeCliOptions(req.body?.cli_options)
   )
   res.status(201).json(queries.getBot.get(r.lastInsertRowid))
 })
@@ -66,7 +91,8 @@ app.patch('/api/bots/:id', (req, res) => {
     return res.status(400).json({ error: `unknown engine: ${req.body.engine}` })
   }
   const perms = 'tool_permissions' in (req.body ?? {}) ? sanitizePermissions(req.body.tool_permissions) : bot.tool_permissions
-  queries.updateBot.run(next.name, next.avatar, next.system_prompt, next.engine, next.model, perms, bot.id)
+  const cliOpts = 'cli_options' in (req.body ?? {}) ? sanitizeCliOptions(req.body.cli_options) : bot.cli_options
+  queries.updateBot.run(next.name, next.avatar, next.system_prompt, next.engine, next.model, perms, cliOpts, bot.id)
   res.json(queries.getBot.get(bot.id))
 })
 // Closing a chat: abort its runs first so nothing keeps writing or hanging.
