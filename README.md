@@ -4,6 +4,29 @@ A local-first desktop AI-agent chat app. Phase 1: monorepo skeleton, chat UI,
 one streaming agent engine behind a Driver interface, and SQLite persistence.
 Inspired by OpenMausBot, rebuilt from scratch in plain JavaScript.
 
+## What Phase 2 adds
+
+- **Per-bot config** — name, avatar, personality/system prompt, engine + model, tool permissions. Bots CRUD in the sidebar (＋ to create, ⚙ to configure), plus a per-bot long-term memory viewer.
+- **Tools** — the agent can call shell commands, file read/write/delete (sandboxed to `~/.neomaus/workspace`), web fetch/search, and memory save/recall. Tools are declared per driver and gated per bot (`auto` / `ask me` / `off`).
+- **Permission broker** — every risky tool call (shell, file write/delete, any outbound request) pauses the run and shows an inline approval card in the chat: **Approve / Reject / Edit**. Reject feeds a `user denied` result back to the model; the run never crashes on a denial.
+- **Credential vault** — keys are stored encrypted (AES-256-GCM) in `~/.neomaus/` and the UI/API only ever shows *whether* a key is set, never its value. Drivers fall back to the same names in the environment.
+- **Memory** — bots can save and recall notes into SQLite; the top memories are injected into the system prompt on every turn.
+
+Tool calls use a lightweight protocol: the model ends its reply with `⟦TOOL⟧ {"tool":"...","args":{...}}`, the harness parses it, brokers the permission, runs the tool and streams the result back into the same conversation.
+
+### Phase 2 API additions
+
+```
+GET/POST/PATCH/DELETE /api/bots[...]        bot CRUD
+GET                    /api/bots/:id/tools  tools available to a bot + current mode
+POST                   /api/tool-calls/:id/decision   approve | denied | edited(+args)
+GET/DELETE             /api/bots/:id/memories[...]    long-term memory
+GET/PUT/DELETE         /api/credentials[...]          write-only vault (names + is-set flags only)
+GET                    /api/tools, /api/workspace     registry + sandbox dir
+```
+
+Optional env: `SERPER_API_KEY` enables the `web_search` tool (also settable via the credential `serper_api_key`).
+
 ## What Phase 1 includes
 
 - **Monorepo** — pnpm workspaces: `app/` (React + Vite), `server/` (Node harness), `desktop/` (Electron scaffold), `packages/shared/`
@@ -11,8 +34,6 @@ Inspired by OpenMausBot, rebuilt from scratch in plain JavaScript.
 - **Harness server** — Express + WebSocket on `127.0.0.1:8799` (localhost only)
 - **One engine, behind a contract** — `server/src/contracts.js` defines the Driver interface; Gemini (free-tier friendly) and any OpenAI-compatible endpoint stream real tokens, a `mock` driver needs no key
 - **Persistence** — SQLite (`node:sqlite`) in `~/.neomaus/neomaus.db`: `bots`, `threads`, `messages`, seeded with a default bot
-
-No tools, schedules, or approvals yet — those land in later phases.
 
 ## Quickstart
 
@@ -54,16 +75,19 @@ app/                 React + Vite chat UI (port 5173)
 server/              Harness server (127.0.0.1:8799)
   src/contracts.js   Driver interface + registry
   src/drivers/       mock / gemini / openai adapters
-  src/db.js          SQLite in ~/.neomaus/
-  test/e2e.js        end-to-end smoke test
+  src/db.js          SQLite in ~/.neomaus/ (bots, threads, messages, tool_calls, memories, credentials)
+  src/agent.js       agent run loop + permission broker
+  src/tools.js       tool registry (shell, files, web, memory)
+  src/credentials.js encrypted write-only vault
+  test/e2e.js        end-to-end smoke test (incl. approval + denial + memory paths)
 desktop/             Electron shell scaffold (packaged in Phase 4)
 packages/shared/     Shared constants
 ```
 
 ## Roadmap
 
-- **Phase 2** — per-bot config, tools, permission broker (inline approve/reject), write-only credential vault, per-bot memory
-- **Phase 3** — natural-language schedules, webhook receiver, first connected app, run log
+- ~~**Phase 2** — per-bot config, tools, permission broker (inline approve/reject), write-only credential vault, per-bot memory~~ ✅
+- **Phase 3** — natural-language schedules, webhook receiver, first connected app (GitHub), run log
 - **Phase 4** — multi-agent handoff, parallel sessions, Electron packaging, polish
 
 ## License

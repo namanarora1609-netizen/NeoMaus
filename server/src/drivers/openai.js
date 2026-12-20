@@ -5,6 +5,7 @@ export const openaiDriver = {
   id: 'openai',
   label: 'OpenAI-compatible',
   defaultModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+  tools: ['shell', 'file_read', 'file_write', 'file_delete', 'web_fetch', 'web_search', 'memory_save', 'memory_recall'],
   async listModels() {
     return []
   },

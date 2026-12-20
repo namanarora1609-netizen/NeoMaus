@@ -6,6 +6,7 @@ export const geminiDriver = {
   id: 'gemini',
   label: 'Google Gemini',
   defaultModel: 'gemini-2.0-flash',
+  tools: ['shell', 'file_read', 'file_write', 'file_delete', 'web_fetch', 'web_search', 'memory_save', 'memory_recall'],
   async listModels() {
     return ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-pro']
   },

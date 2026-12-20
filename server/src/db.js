@@ -10,6 +10,7 @@ fs.mkdirSync(DATA_DIR, { recursive: true })
 
 export const db = new DatabaseSync(path.join(DATA_DIR, 'neomaus.db'))
 db.exec('PRAGMA journal_mode = WAL;')
+db.exec('PRAGMA foreign_keys = ON;')
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS bots (
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS bots (
   system_prompt TEXT NOT NULL DEFAULT '',
   engine        TEXT NOT NULL DEFAULT 'mock',
   model         TEXT NOT NULL DEFAULT '',
+  tool_permissions TEXT NOT NULL DEFAULT '{}',
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS threads (
@@ -34,7 +36,38 @@ CREATE TABLE IF NOT EXISTS messages (
   content    TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS tool_calls (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id  INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  bot_id     INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  message_id INTEGER,
+  tool       TEXT NOT NULL,
+  args_json  TEXT NOT NULL DEFAULT '{}',
+  status     TEXT NOT NULL DEFAULT 'pending',
+  result     TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  decided_at TEXT
+);
+CREATE TABLE IF NOT EXISTS memories (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  bot_id     INTEGER NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  content    TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS credentials (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL UNIQUE,
+  value      TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
 `)
+
+// Lightweight migration for databases created before tool_permissions existed.
+try {
+  db.exec("ALTER TABLE bots ADD COLUMN tool_permissions TEXT NOT NULL DEFAULT '{}'")
+} catch {
+  /* column already present */
+}
 
 // Seed one default bot (and its first thread) on a fresh install.
 export function seedDefaultBot(engine) {
@@ -42,18 +75,22 @@ export function seedDefaultBot(engine) {
   if (row) return
   const bot = db
     .prepare(
-      `INSERT INTO bots (name, avatar, system_prompt, engine, model)
-       VALUES (?, ?, ?, ?, ?)`
+      `INSERT INTO bots (name, avatar, system_prompt, engine, model, tool_permissions)
+       VALUES (?, ?, ?, ?, ?, ?)`
     )
-    .run('Neo', '🐭', 'You are Neo, a friendly, sharp desktop AI assistant. Be concise and helpful.', engine, '')
+    .run('Neo', '🐭', 'You are Neo, a friendly, sharp desktop AI assistant. Be concise and helpful.', engine, '', '{}')
   db.prepare('INSERT INTO threads (bot_id, title) VALUES (?, ?)').run(bot.lastInsertRowid, 'First chat')
 }
 
 export const queries = {
   listBots: db.prepare('SELECT * FROM bots ORDER BY id'),
   getBot: db.prepare('SELECT * FROM bots WHERE id = ?'),
-  insertBot: db.prepare('INSERT INTO bots (name, avatar, system_prompt, engine, model) VALUES (?, ?, ?, ?, ?)'),
-  updateBot: db.prepare('UPDATE bots SET name=?, avatar=?, system_prompt=?, engine=?, model=? WHERE id=?'),
+  insertBot: db.prepare(
+    'INSERT INTO bots (name, avatar, system_prompt, engine, model, tool_permissions) VALUES (?, ?, ?, ?, ?, ?)'
+  ),
+  updateBot: db.prepare(
+    'UPDATE bots SET name=?, avatar=?, system_prompt=?, engine=?, model=?, tool_permissions=? WHERE id=?'
+  ),
   deleteBot: db.prepare('DELETE FROM bots WHERE id = ?'),
 
   listThreads: db.prepare('SELECT * FROM threads WHERE bot_id = ? ORDER BY id DESC'),
@@ -64,6 +101,38 @@ export const queries = {
   insertMessage: db.prepare('INSERT INTO messages (thread_id, role, content) VALUES (?, ?, ?)'),
   updateMessage: db.prepare('UPDATE messages SET content=? WHERE id=?'),
   getMessage: db.prepare('SELECT * FROM messages WHERE id = ?'),
+
+  // Tool calls (permission broker audit trail + UI cards)
+  insertToolCall: db.prepare(
+    'INSERT INTO tool_calls (thread_id, bot_id, message_id, tool, args_json, status) VALUES (?, ?, ?, ?, ?, ?)'
+  ),
+  getToolCall: db.prepare('SELECT * FROM tool_calls WHERE id = ?'),
+  listToolCalls: db.prepare('SELECT * FROM tool_calls WHERE thread_id = ? ORDER BY id'),
+  updateToolCallStatus: db.prepare("UPDATE tool_calls SET status=?, result=?, decided_at=strftime('%Y-%m-%d %H:%M:%S','now') WHERE id=?"),
+  updateToolCallArgs: db.prepare('UPDATE tool_calls SET args_json=? WHERE id=?'),
+  expirePendingToolCalls: db.prepare("UPDATE tool_calls SET status='denied', result='interrupted (server restart)' WHERE status='pending'"),
+
+  // Per-bot long-term memory
+  insertMemory: db.prepare('INSERT INTO memories (bot_id, content) VALUES (?, ?)'),
+  listMemories: db.prepare('SELECT * FROM memories WHERE bot_id = ? ORDER BY id DESC LIMIT ?'),
+  searchMemories: db.prepare(
+    "SELECT * FROM memories WHERE bot_id = ? AND content LIKE ? COLLATE NOCASE ORDER BY id DESC LIMIT 10"
+  ),
+  deleteMemory: db.prepare('DELETE FROM memories WHERE id = ? AND bot_id = ?'),
+
+  // Write-only credential vault (values are AES-256-GCM encrypted at rest)
+  listCredentialNames: db.prepare('SELECT id, name, updated_at FROM credentials ORDER BY name'),
+  getCredential: db.prepare('SELECT * FROM credentials WHERE name = ?'),
+  upsertCredential: db.prepare(
+    `INSERT INTO credentials (name, value) VALUES (?, ?)
+     ON CONFLICT(name) DO UPDATE SET value=excluded.value, updated_at=datetime('now')`
+  ),
+  deleteCredential: db.prepare('DELETE FROM credentials WHERE name = ?'),
+}
+
+// Any approval cards left pending across a restart can never be decided — close them out.
+export function expireStaleApprovals() {
+  db.exec("UPDATE tool_calls SET status='denied', result='interrupted (server restart)' WHERE status='pending'")
 }
 
 export { DATA_DIR }

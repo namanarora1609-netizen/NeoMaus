@@ -2,12 +2,15 @@
 import express from 'express'
 import http from 'node:http'
 import { WebSocketServer } from 'ws'
-import { SERVER_HOST, SERVER_PORT_DEFAULT, WS_EVENTS } from '@neomaus/shared'
-import { queries, seedDefaultBot } from './db.js'
+import { SERVER_HOST, SERVER_PORT_DEFAULT } from '@neomaus/shared'
+import { queries, seedDefaultBot, expireStaleApprovals } from './db.js'
 import { registerDriver, getDriver, listDrivers } from './contracts.js'
 import { mockDriver } from './drivers/mock.js'
 import { geminiDriver } from './drivers/gemini.js'
 import { openaiDriver } from './drivers/openai.js'
+import { runAgent, setBroadcaster, decideToolCall, memoryApi, availableTools } from './agent.js'
+import { listToolSummaries, WORKSPACE_DIR } from './tools.js'
+import { listCredentials, setCredential, removeCredential } from './credentials.js'
 
 registerDriver(mockDriver)
 registerDriver(geminiDriver)
@@ -17,31 +20,68 @@ registerDriver(openaiDriver)
 const forcedDriver = process.env.NEOMAUS_DRIVER
 const defaultEngine = forcedDriver || (process.env.GEMINI_API_KEY ? 'gemini' : process.env.OPENAI_API_KEY ? 'openai' : 'mock')
 seedDefaultBot(defaultEngine)
+expireStaleApprovals() // approval cards can't survive a restart — close them out
 
 const app = express()
 app.use(express.json({ limit: '2mb' }))
 
 app.get('/api/health', (_req, res) => res.json({ ok: true, app: 'neomaus' }))
 app.get('/api/drivers', (_req, res) => res.json(listDrivers()))
+app.get('/api/tools', (_req, res) => res.json(listToolSummaries()))
+app.get('/api/workspace', (_req, res) => res.json({ dir: WORKSPACE_DIR }))
 
 // ---- Bots ----
+const TOOL_MODES = ['off', 'ask', 'auto']
+function sanitizePermissions(raw) {
+  const perms = typeof raw === 'object' && raw ? raw : {}
+  const clean = {}
+  for (const [tool, mode] of Object.entries(perms)) {
+    if (listToolSummaries().some((t) => t.id === tool) && TOOL_MODES.includes(mode)) clean[tool] = mode
+  }
+  return JSON.stringify(clean)
+}
+
 app.get('/api/bots', (_req, res) => res.json(queries.listBots.all()))
 app.post('/api/bots', (req, res) => {
-  const { name, avatar, system_prompt, engine, model } = req.body ?? {}
+  const { name, avatar, system_prompt, engine, model, tool_permissions } = req.body ?? {}
   if (!name) return res.status(400).json({ error: 'name is required' })
-  const r = queries.insertBot.run(name, avatar || '🤖', system_prompt || '', engine || 'mock', model || '')
+  if (engine && !listDrivers().some((d) => d.id === engine)) return res.status(400).json({ error: `unknown engine: ${engine}` })
+  const r = queries.insertBot.run(
+    name, avatar || '🤖', system_prompt || '', engine || 'mock', model || '', sanitizePermissions(tool_permissions)
+  )
   res.status(201).json(queries.getBot.get(r.lastInsertRowid))
 })
 app.patch('/api/bots/:id', (req, res) => {
   const bot = queries.getBot.get(req.params.id)
   if (!bot) return res.status(404).json({ error: 'bot not found' })
   const next = { ...bot, ...req.body }
-  queries.updateBot.run(next.name, next.avatar, next.system_prompt, next.engine, next.model, bot.id)
+  if (req.body?.engine && !listDrivers().some((d) => d.id === req.body.engine)) {
+    return res.status(400).json({ error: `unknown engine: ${req.body.engine}` })
+  }
+  const perms = 'tool_permissions' in (req.body ?? {}) ? sanitizePermissions(req.body.tool_permissions) : bot.tool_permissions
+  queries.updateBot.run(next.name, next.avatar, next.system_prompt, next.engine, next.model, perms, bot.id)
   res.json(queries.getBot.get(bot.id))
 })
 app.delete('/api/bots/:id', (req, res) => {
   queries.deleteBot.run(req.params.id)
   res.json({ ok: true })
+})
+// Tools available to one bot (driver-declared ∩ registry, minus "off" entries)
+app.get('/api/bots/:id/tools', (req, res) => {
+  const bot = queries.getBot.get(req.params.id)
+  if (!bot) return res.status(404).json({ error: 'bot not found' })
+  let driver
+  try {
+    driver = getDriver(bot.engine)
+  } catch {
+    driver = { tools: [] }
+  }
+  const perms = JSON.parse(bot.tool_permissions || '{}')
+  res.json(
+    listToolSummaries()
+      .filter((t) => availableTools(bot, driver).includes(t.id))
+      .map((t) => ({ ...t, mode: perms[t.id] ?? (t.risky ? 'ask' : 'auto') }))
+  )
 })
 
 // ---- Threads & messages ----
@@ -57,6 +97,7 @@ app.post('/api/threads', (req, res) => {
   res.status(201).json(queries.getThread.get(r.lastInsertRowid))
 })
 app.get('/api/threads/:id/messages', (req, res) => res.json(queries.listMessages.all(req.params.id)))
+app.get('/api/threads/:id/tool-calls', (req, res) => res.json(queries.listToolCalls.all(req.params.id)))
 
 // Post a user message and start a streamed agent run.
 app.post('/api/threads/:id/messages', (req, res) => {
@@ -71,61 +112,52 @@ app.post('/api/threads/:id/messages', (req, res) => {
   res.status(201).json({ userMessageId: user.lastInsertRowid, assistantMessageId: assistant.lastInsertRowid })
 })
 
-// ---- Agent run: stream tokens from the bot's driver into the thread ----
-function runAgent(thread, assistantMessage) {
-  const bot = queries.getBot.get(thread.bot_id)
-  const history = queries.listMessages.all(thread.id)
-  const messages = history
-    .filter((m) => m.id < assistantMessage.id && m.content.trim() !== '')
-    .map((m) => ({ role: m.role, content: m.content }))
-
-  let driver
-  try {
-    driver = getDriver(bot.engine)
-  } catch (err) {
-    return fail(thread.id, assistantMessage.id, err)
+// ---- Permission broker: approve / reject / edit a pending tool call ----
+app.post('/api/tool-calls/:id/decision', (req, res) => {
+  const { decision, args } = req.body ?? {}
+  if (!['approved', 'denied', 'edited'].includes(decision)) {
+    return res.status(400).json({ error: 'decision must be approved | denied | edited' })
   }
+  const record = queries.getToolCall.get(req.params.id)
+  if (!record) return res.status(404).json({ error: 'tool call not found' })
+  const updated = decideToolCall(Number(req.params.id), decision, decision === 'edited' ? args : undefined)
+  if (!updated) return res.status(409).json({ error: 'tool call is not pending' })
+  res.json({ ok: true, toolCall: updated })
+})
 
-  const controller = new AbortController()
-  const model = bot.model || driver.defaultModel
-  ;(async () => {
-    let full = ''
-    let sinceFlush = 0
-    for await (const token of driver.stream({
-      system: bot.system_prompt || null,
-      messages,
-      model,
-      signal: controller.signal,
-    })) {
-      full += token
-      sinceFlush += token.length
-      if (sinceFlush >= 16) {
-        sinceFlush = 0
-        broadcast({ type: WS_EVENTS.TOKEN, threadId: thread.id, messageId: assistantMessage.id, text: token })
-      }
-    }
-    if (sinceFlush > 0) broadcast({ type: WS_EVENTS.TOKEN, threadId: thread.id, messageId: assistantMessage.id, text: '' })
-    queries.updateMessage.run(full, assistantMessage.id)
-    broadcast({ type: WS_EVENTS.DONE, threadId: thread.id, messageId: assistantMessage.id, content: full })
-  })().catch((err) => {
-    if (err.name === 'AbortError') return
-    fail(thread.id, assistantMessage.id, err)
-  })
-}
+// ---- Per-bot long-term memory ----
+app.get('/api/bots/:id/memories', (req, res) => {
+  const bot = queries.getBot.get(req.params.id)
+  if (!bot) return res.status(404).json({ error: 'bot not found' })
+  res.json(memoryApi.list(bot.id))
+})
+app.delete('/api/bots/:id/memories/:memoryId', (req, res) => {
+  const bot = queries.getBot.get(req.params.id)
+  if (!bot) return res.status(404).json({ error: 'bot not found' })
+  memoryApi.remove(bot.id, Number(req.params.memoryId))
+  res.json({ ok: true })
+})
 
-function fail(threadId, messageId, err) {
-  const message = err?.message || String(err)
-  queries.updateMessage.run(`⚠️ ${message}`, messageId)
-  broadcast({ type: WS_EVENTS.ERROR, threadId, messageId, error: message })
-}
+// ---- Credentials (write-only vault: the API never returns a value) ----
+app.get('/api/credentials', (_req, res) => res.json(listCredentials()))
+app.put('/api/credentials', (req, res) => {
+  const { name, value } = req.body ?? {}
+  if (!name || typeof value !== 'string' || value === '') return res.status(400).json({ error: 'name and value are required' })
+  setCredential(name, value)
+  res.status(201).json(listCredentials())
+})
+app.delete('/api/credentials/:name', (req, res) => {
+  removeCredential(req.params.name)
+  res.json({ ok: true })
+})
 
 // ---- WebSocket for streaming ----
 const server = http.createServer(app)
 const wss = new WebSocketServer({ server, path: '/ws' })
-function broadcast(data) {
+setBroadcaster((data) => {
   const raw = JSON.stringify(data)
   for (const client of wss.clients) if (client.readyState === 1) client.send(raw)
-}
+})
 
 const port = Number(process.env.NEOMAUS_PORT || SERVER_PORT_DEFAULT)
 server.listen(port, SERVER_HOST, () => {
