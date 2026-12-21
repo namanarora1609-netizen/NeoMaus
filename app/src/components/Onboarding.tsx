@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api } from '../api.js'
+import { api } from '../api'
 
 // First-run wizard: pick AI access, paste a key (write-only vault), name a bot.
 const ACCESS = [
@@ -9,7 +9,7 @@ const ACCESS = [
 ]
 const AVATARS = ['🐭', '🤖', '🦉', '🐙', '🦊', '🐝']
 
-export default function Onboarding({ onDone, onSkip }) {
+export default function Onboarding({ onDone, onSkip }: { onDone: (bot: any) => void; onSkip: () => void }) {
   const [step, setStep] = useState(0)
   const [access, setAccess] = useState('mock')
   const [key, setKey] = useState('')
@@ -31,7 +31,7 @@ export default function Onboarding({ onDone, onSkip }) {
       localStorage.setItem('neomaus-onboarded', '1')
       onDone(bot)
     } catch (err) {
-      setError(err.message)
+      setError((err as any).message)
     } finally {
       setBusy(false)
     }
@@ -66,7 +66,7 @@ export default function Onboarding({ onDone, onSkip }) {
             {access === 'mock' ? (
               <p className="onb-hint">The mock engine streams friendly local replies — you can add a real key anytime in Settings.</p>
             ) : (
-              <input type="password" autoFocus placeholder={`${access} API key`} value={key} onChange={(e) => setKey(e.target.value)} className="onb-input" />
+              <input type="password" autoFocus placeholder={`${access} API key`} value={key} onChange={(e: any) => setKey(e.target.value)} className="onb-input" />
             )}
             <div className="onb-actions">
               <button className="ghost-btn" onClick={() => setStep(0)}>Back</button>
@@ -83,7 +83,7 @@ export default function Onboarding({ onDone, onSkip }) {
                 <button key={a} className={`onb-avatar ${avatar === a ? 'selected' : ''}`} onClick={() => setAvatar(a)}>{a}</button>
               ))}
             </div>
-            <input autoFocus className="onb-input" placeholder="Bot name" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && finish()} />
+            <input autoFocus className="onb-input" placeholder="Bot name" value={name} onChange={(e: any) => setName(e.target.value)} onKeyDown={(e: any) => e.key === 'Enter' && finish()} />
             <div className="onb-actions">
               <button className="ghost-btn" onClick={() => setStep(1)}>Back</button>
               <button className="primary-btn" disabled={busy} onClick={finish}>{busy ? 'Creating…' : 'Start chatting'}</button>

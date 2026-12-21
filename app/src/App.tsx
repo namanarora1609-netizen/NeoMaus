@@ -1,32 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, connectStream } from './api.js'
-import Sidebar from './components/Sidebar.jsx'
-import Composer from './components/Composer.jsx'
-import BotConfigModal from './components/BotConfigModal.jsx'
-import CredentialsModal from './components/CredentialsModal.jsx'
-import ActivityModal from './components/ActivityModal.jsx'
-import ToolCard from './components/ToolCard.jsx'
-import Onboarding from './components/Onboarding.jsx'
-import SettingsModal from './components/SettingsModal.jsx'
+import { api, connectStream } from './api'
+import type { BotUI, ThreadUI, MsgUI, ToolCallUI, DriverUI, TimelineItem } from './types'
+import Sidebar from './components/Sidebar.tsx'
+import Composer from './components/Composer.tsx'
+import BotConfigModal from './components/BotConfigModal.tsx'
+import CredentialsModal from './components/CredentialsModal.tsx'
+import ActivityModal from './components/ActivityModal.tsx'
+import ToolCard from './components/ToolCard.tsx'
+import Onboarding from './components/Onboarding.tsx'
+import SettingsModal from './components/SettingsModal.tsx'
 
 export default function App() {
-  const [bots, setBots] = useState([])
-  const [activeBotId, setActiveBotId] = useState(null)
-  const [threads, setThreads] = useState([])
-  const [activeThreadId, setActiveThreadId] = useState(null)
-  const [messages, setMessages] = useState([])
-  const [toolCalls, setToolCalls] = useState([])
-  const [drivers, setDrivers] = useState([])
-  const [streamingId, setStreamingId] = useState(null)
-  const [configBot, setConfigBot] = useState(null) // bot object, or {name:''} for a new bot
+  const [bots, setBots] = useState<BotUI[]>([])
+  const [activeBotId, setActiveBotId] = useState<number | null>(null)
+  const [threads, setThreads] = useState<ThreadUI[]>([])
+  const [activeThreadId, setActiveThreadId] = useState<number | null>(null)
+  const [messages, setMessages] = useState<MsgUI[]>([])
+  const [toolCalls, setToolCalls] = useState<ToolCallUI[]>([])
+  const [drivers, setDrivers] = useState<DriverUI[]>([])
+  const [streamingId, setStreamingId] = useState<number | null>(null)
+  const [configBot, setConfigBot] = useState<BotUI | null>(null) // bot object, or {name:''} for a new bot
   const [showCredentials, setShowCredentials] = useState(false)
   const [showActivity, setShowActivity] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [apiError, setApiError] = useState('')
   const [theme, setTheme] = useState(() => localStorage.getItem('neomaus-theme') || 'dark')
-  const lastUserTextRef = useRef(null)
-  const closeStreamRef = useRef(null)
-  const bottomRef = useRef(null)
+  const lastUserTextRef = useRef<string | null>(null)
+  const closeStreamRef = useRef<(() => void) | null>(null)
+  const bottomRef = useRef<HTMLDivElement | null>(null)
 
   // Dark / light theme
   useEffect(() => {
@@ -38,19 +39,19 @@ export default function App() {
 
   // Initial load
   useEffect(() => {
-    api('/bots').then((data) => {
+    api('/bots').then((data: any) => {
       setBots(data)
       if (data.length) setActiveBotId((cur) => cur ?? data[0].id)
-    }).catch((err) => setApiError(`Could not reach the NeoMaus server — ${err.message}`))
+    }).catch((err: any) => setApiError(`Could not reach the NeoMaus server — ${(err as any).message}`))
     api('/drivers').then(setDrivers).catch(() => {})
   }, [])
 
   // Threads for the active bot
   useEffect(() => {
     if (!activeBotId) return
-    api(`/threads?botId=${activeBotId}`).then((data) => {
+    api(`/threads?botId=${activeBotId}`).then((data: any) => {
       setThreads(data)
-      setActiveThreadId((cur) => (data.some((t) => t.id === cur) ? cur : data[0]?.id ?? null))
+      setActiveThreadId((cur: any) => (data.some((t: any) => t.id === cur) ? cur : data[0]?.id ?? null))
     })
   }, [activeBotId])
 
@@ -70,7 +71,7 @@ export default function App() {
       if (event.threadId !== activeThreadId) return
       if (event.type === 'token') {
         setStreamingId(event.messageId)
-        setMessages((prev) => {
+        setMessages((prev: any) => {
           const next = [...prev]
           const i = next.findIndex((m) => m.id === event.messageId)
           if (i === -1) next.push({ id: event.messageId, role: 'assistant', content: event.text, created_at: new Date().toISOString() })
@@ -78,7 +79,7 @@ export default function App() {
           return next
         })
       } else if (event.type === 'replace') {
-        setMessages((prev) => {
+        setMessages((prev: any) => {
           const next = [...prev]
           const i = next.findIndex((m) => m.id === event.messageId)
           if (i !== -1) next[i] = { ...next[i], content: event.content }
@@ -94,8 +95,8 @@ export default function App() {
         })
       } else if (event.type === 'done') {
         setStreamingId(null)
-        setMessages((prev) => {
-          const i = prev.findIndex((m) => m.id === event.messageId)
+        setMessages((prev: any) => {
+          const i = prev.findIndex((m: any) => m.id === event.messageId)
           if (i === -1) return [...prev, { id: event.messageId, role: 'assistant', content: event.content, created_at: new Date().toISOString() }]
           const next = [...prev]
           next[i] = { ...next[i], content: event.content }
@@ -103,8 +104,8 @@ export default function App() {
         })
       } else if (event.type === 'error') {
         setStreamingId(null)
-        setMessages((prev) => {
-          const i = prev.findIndex((m) => m.id === event.messageId)
+        setMessages((prev: any) => {
+          const i = prev.findIndex((m: any) => m.id === event.messageId)
           if (i === -1) return [...prev, { id: event.messageId, role: 'assistant', content: `⚠️ ${event.error}`, created_at: new Date().toISOString() }]
           const next = [...prev]
           next[i] = { ...next[i], content: `⚠️ ${event.error}` }
@@ -122,8 +123,8 @@ export default function App() {
   // Timeline ordered by creation time. DB stamps are "YYYY-MM-DD HH:MM:SS" (UTC);
   // client-created items carry ISO stamps, so normalize before comparing.
   const timeline = useMemo(() => {
-    const norm = (t) => (t ? t.replace(' ', 'T') : null)
-    const items = [
+    const norm = (t: any) => (t ? t.replace(' ', 'T') : null)
+    const items: any[] = [
       ...messages.map((m) => ({ kind: 'msg', id: m.id, seq: norm(m.created_at), msg: m })),
       ...toolCalls.map((c) => ({ kind: 'tool', id: `tool-${c.id}`, seq: norm(c.created_at), call: c })),
     ]
@@ -138,18 +139,18 @@ export default function App() {
     return items
   }, [messages, toolCalls])
 
-  const sendMessage = async (text) => {
+  const sendMessage = async (text: string) => {
     if (!activeThreadId || !text.trim()) return
     const now = new Date().toISOString()
     const optimistic = { id: `tmp-${Date.now()}`, role: 'user', content: text, created_at: now }
-    setMessages((prev) => [...prev, optimistic])
+    setMessages((prev: any) => [...prev, optimistic])
     lastUserTextRef.current = text
     try {
       const { assistantMessageId } = await api(`/threads/${activeThreadId}/messages`, { method: 'POST', body: { text } })
       setStreamingId(assistantMessageId)
-      setMessages((prev) => [...prev, { id: assistantMessageId, role: 'assistant', content: '', created_at: new Date().toISOString() }])
+      setMessages((prev: any) => [...prev, { id: assistantMessageId, role: 'assistant', content: '', created_at: new Date().toISOString() }])
     } catch (err) {
-      setMessages((prev) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: `⚠️ ${err.message}`, created_at: new Date().toISOString() }])
+      setMessages((prev: any) => [...prev, { id: `err-${Date.now()}`, role: 'assistant', content: `⚠️ ${(err as any).message}`, created_at: new Date().toISOString() }])
     }
   }
 
@@ -161,12 +162,12 @@ export default function App() {
     setMessages([]); setToolCalls([])
   }
 
-  const saveBot = (saved) => {
+  const saveBot = (saved: any) => {
     setBots((prev) => (prev.some((b) => b.id === saved.id) ? prev.map((b) => (b.id === saved.id ? saved : b)) : [...prev, saved]))
     setActiveBotId((cur) => cur ?? saved.id)
     setConfigBot(null)
   }
-  const deleteBot = (id) => {
+  const deleteBot = (id: any) => {
     setBots((prev) => prev.filter((b) => b.id !== id))
     setConfigBot(null)
     if (activeBotId === id) {
@@ -188,7 +189,7 @@ export default function App() {
         activeBotId={activeBotId}
         onSelect={setActiveBotId}
         onEditBot={setConfigBot}
-        onNewBot={() => setConfigBot({ name: '', avatar: '🤖', system_prompt: '', engine: drivers[0]?.id ?? 'mock', model: '', tool_permissions: {} })}
+        onNewBot={() => setConfigBot({ id: undefined as any, name: '', avatar: '🤖', system_prompt: '', engine: drivers[0]?.id ?? 'mock', model: '', tool_permissions: {} as any, cli_options: {} as any })}
         onOpenCredentials={() => setShowCredentials(true)}
         onOpenSettings={() => setShowSettings(true)}
         threads={threads}
@@ -218,7 +219,7 @@ export default function App() {
               <div className="error-banner">
                 <span>⚠️ {apiError}</span>
                 <span className="banner-actions">
-                  <button className="ghost-btn small" onClick={() => { setApiError(''); api('/bots').then((d) => setBots(d)).catch((e) => setApiError(e.message)) }}>Retry</button>
+                  <button className="ghost-btn small" onClick={() => { setApiError(''); api('/bots').then((d: any) => setBots(d)).catch((e: any) => setApiError(e.message)) }}>Retry</button>
                   <button className="icon-btn" onClick={() => setApiError('')}>✕</button>
                 </span>
               </div>
@@ -239,7 +240,7 @@ export default function App() {
                       </div>
                       {String(item.msg.content).startsWith('⚠️') && lastUserTextRef.current && (
                         <div className="msg-recover">
-                          <button className="ghost-btn small" onClick={() => sendMessage(lastUserTextRef.current)}>↻ Retry last message</button>
+                          <button className="ghost-btn small" onClick={() => sendMessage(lastUserTextRef.current ?? '')}>↻ Retry last message</button>
                         </div>
                       )}
                     </div>

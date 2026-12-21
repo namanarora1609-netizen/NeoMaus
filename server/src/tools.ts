@@ -7,22 +7,23 @@
 import { exec } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import { queries } from './db.js'
-import { getSecret } from './credentials.js'
-import { integrationToolMap } from './integrations/index.js'
+import type { Driver } from './contracts.ts'
+import { queries } from './db.ts'
+import { getSecret } from './credentials.ts'
+import { integrationToolMap } from './integrations/index.ts'
 
 export const WORKSPACE_DIR =
   process.env.NEOMAUS_WORKSPACE || path.join(process.env.NEOMAUS_DATA_DIR || `${process.env.HOME}/.neomaus`, 'workspace')
 
 const MAX_OUTPUT = 4000
 
-function clip(text) {
+function clip(text: unknown) {
   const s = String(text ?? '')
   return s.length > MAX_OUTPUT ? `${s.slice(0, MAX_OUTPUT)}\n…(truncated)` : s
 }
 
 // Keep file tools inside the workspace dir.
-function safeJoin(relative) {
+function safeJoin(relative: unknown) {
   const target = path.resolve(WORKSPACE_DIR, String(relative ?? ''))
   if (!target.startsWith(path.resolve(WORKSPACE_DIR) + path.sep) && target !== path.resolve(WORKSPACE_DIR)) {
     throw new Error(`path escapes the workspace (${WORKSPACE_DIR})`)
@@ -31,7 +32,7 @@ function safeJoin(relative) {
 }
 
 // Outbound requests must not reach private/internal networks.
-function assertPublicUrl(raw) {
+function assertPublicUrl(raw: unknown) {
   let url
   try {
     url = new URL(String(raw ?? ''))
@@ -58,9 +59,17 @@ function assertPublicUrl(raw) {
 // Inter-agent handoff (Phase 4): the delegate function lives in agent.js and is
 // injected here to avoid a circular import. agent.js owns the request/response
 // bus; this tool is just the model-facing surface.
-let delegateToBotFn = null
-export function setDelegator(fn) {
+let delegateToBotFn: ((bot: unknown, question: string, depth: number) => Promise<string>) | null = null
+export function setDelegator(fn: (bot: unknown, question: string, depth: number) => Promise<string>) {
   delegateToBotFn = fn
+}
+
+export interface ToolDef {
+  label: string
+  description: string
+  risky: boolean
+  argsExample?: Record<string, unknown>
+  run: (args: Record<string, unknown>, ctx: Record<string, unknown>) => Promise<unknown> | unknown
 }
 
 export const toolRegistry = {
@@ -69,11 +78,11 @@ export const toolRegistry = {
     description: 'Delegate a question to another bot by name; its reply comes back to you. Use for expertise you lack.',
     risky: false,
     argsExample: { bot: 'coder', question: 'How do I reverse a string in JavaScript?' },
-    async run({ bot: name, question }, { depth = 0, excludeBotId }) {
+    async run({ bot: name, question }: { bot?: string; question?: string }, { depth = 0, excludeBotId }: { depth?: number; excludeBotId?: number } = {}) {
       if (depth >= 2) throw new Error('handoff depth limit reached (bots cannot chain more than one level)')
       const target = queries.getBotByName.get(String(name ?? '').trim())
       if (!target) {
-        const names = queries.listBots.all().map((b) => b.name).join(', ')
+        const names = queries.listBots.all().map((b: { name: string }) => b.name).join(', ')
         throw new Error(`no bot named "${name}". Available bots: ${names || '(none)'}`)
       }
       if (target.id === excludeBotId) throw new Error('a bot cannot ask itself — answer directly instead')
@@ -89,13 +98,13 @@ export const toolRegistry = {
     description: 'Run a shell command and return its output.',
     risky: true,
     argsExample: { command: 'ls -la' },
-    async run({ command }, { signal }) {
+    async run({ command }: { command?: string }, { signal }: { signal?: AbortSignal } = {}) {
       if (!command || typeof command !== 'string') throw new Error('args.command (string) is required')
       await fs.mkdir(WORKSPACE_DIR, { recursive: true })
       return await new Promise((resolve, reject) => {
         exec(command, { cwd: WORKSPACE_DIR, timeout: 30_000, maxBuffer: 1_000_000, signal }, (err, stdout, stderr) => {
           if (err && !stdout && !stderr) return reject(new Error(clip(err.message)))
-          const out = [stdout && `stdout:\n${clip(stdout)}`, stderr && `stderr:\n${clip(stderr)}`, err?.killSignal ? 'timed out after 30s' : '']
+          const out = [stdout && `stdout:\n${clip(stdout)}`, stderr && `stderr:\n${clip(stderr)}`, (err as { killSignal?: number })?.killSignal ? 'timed out after 30s' : '']
             .filter(Boolean)
             .join('\n')
           resolve(out || '(no output)')
@@ -108,7 +117,7 @@ export const toolRegistry = {
     description: 'Read a text file from the bot workspace.',
     risky: false,
     argsExample: { path: 'notes.txt' },
-    async run({ path: rel }) {
+    async run({ path: rel }: { path?: string }) {
       if (!rel) throw new Error('args.path is required')
       const text = await fs.readFile(safeJoin(rel), 'utf8')
       return clip(text)
@@ -119,7 +128,7 @@ export const toolRegistry = {
     description: 'Create or overwrite a text file in the bot workspace.',
     risky: true,
     argsExample: { path: 'notes.txt', content: 'hello' },
-    async run({ path: rel, content }) {
+    async run({ path: rel, content }: { path?: string; content?: string }) {
       if (!rel) throw new Error('args.path is required')
       const target = safeJoin(rel)
       await fs.mkdir(path.dirname(target), { recursive: true })
@@ -132,7 +141,7 @@ export const toolRegistry = {
     description: 'Delete a file in the bot workspace.',
     risky: true,
     argsExample: { path: 'notes.txt' },
-    async run({ path: rel }) {
+    async run({ path: rel }: { path?: string }) {
       if (!rel) throw new Error('args.path is required')
       await fs.unlink(safeJoin(rel))
       return `deleted ${rel}`
@@ -143,7 +152,7 @@ export const toolRegistry = {
     description: 'Fetch a public URL and return its text body.',
     risky: true,
     argsExample: { url: 'https://example.com' },
-    async run({ url }, { signal }) {
+    async run({ url }: { url?: string }, { signal }: { signal?: AbortSignal } = {}) {
       if (!url) throw new Error('args.url is required')
       assertPublicUrl(url)
       const res = await fetch(url, { signal, redirect: 'follow', headers: { 'user-agent': 'NeoMaus/0.2 (+local desktop agent)' } })
@@ -159,7 +168,7 @@ export const toolRegistry = {
     description: 'Search the web (needs a serper.dev key as credential "serper_api_key" or env SERPER_API_KEY).',
     risky: true,
     argsExample: { query: 'node:sqlite docs' },
-    async run({ query }, { signal }) {
+    async run({ query }: { query?: string }, { signal }: { signal?: AbortSignal } = {}) {
       if (!query) throw new Error('args.query is required')
       const key = await getSecret('serper_api_key', 'SERPER_API_KEY')
       if (!key) throw new Error('no search key: save credential "serper_api_key" (serper.dev) or set SERPER_API_KEY')
@@ -173,7 +182,7 @@ export const toolRegistry = {
       const { organic = [] } = await res.json()
       return organic
         .slice(0, 5)
-        .map((r, i) => `${i + 1}. ${r.title}\n   ${r.link}\n   ${clip(r.snippet)}`)
+        .map((r: any, i: number) => `${i + 1}. ${r.title}\n   ${r.link}\n   ${clip(r.snippet)}`)
         .join('\n') || 'no results'
     },
   },
@@ -182,7 +191,7 @@ export const toolRegistry = {
     description: 'Save a note into your long-term memory for this bot.',
     risky: false,
     argsExample: { note: 'Naman prefers short answers' },
-    async run({ note }, { bot }) {
+    async run({ note }: { note?: string }, { bot }: { bot: { id: number } }) {
       const text = String(note ?? '').trim()
       if (!text) throw new Error('args.note is required')
       queries.insertMemory.run(bot.id, text.slice(0, 1000))
@@ -194,7 +203,7 @@ export const toolRegistry = {
     description: 'Search your long-term memory for this bot.',
     risky: false,
     argsExample: { query: 'preferences' },
-    async run({ query }, { bot }) {
+    async run({ query, bot }: { query?: string; bot: { id: number } }) {
       const rows = query
         ? queries.searchMemories.all(bot.id, `%${String(query).trim()}%`)
         : queries.listMemories.all(bot.id, 10)
@@ -218,6 +227,6 @@ export function listToolSummaries() {
   }))
 }
 
-export function getTool(id) {
-  return toolRegistry[id]
+export function getTool(id: string) {
+  return (toolRegistry as unknown as Record<string, ToolDef>)[id]
 }

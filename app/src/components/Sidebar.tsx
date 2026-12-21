@@ -1,6 +1,14 @@
+import type { BotUI, ThreadUI } from '../types'
+
 export default function Sidebar({
   bots, activeBotId, onSelect, onEditBot, onNewBot, onOpenCredentials, onOpenSettings,
   threads, activeThreadId, onSelectThread, onNewThread,
+}: {
+  bots: BotUI[]; activeBotId: number | null
+  onSelect: (id: number) => void; onEditBot: (bot: BotUI) => void; onNewBot: () => void
+  onOpenCredentials: () => void; onOpenSettings: () => void
+  threads: ThreadUI[]; activeThreadId: number | null
+  onSelectThread: (id: number) => void; onNewThread: () => void
 }) {
   return (
     <aside className="sidebar">
@@ -18,7 +26,7 @@ export default function Sidebar({
         <button className="icon-btn small" onClick={onNewBot} title="Create a new bot">＋</button>
       </div>
       <nav className="bot-list">
-        {bots.map((bot) => (
+        {bots.map((bot: BotUI) => (
           <div key={bot.id} className={`bot-item-wrap ${bot.id === activeBotId ? 'active' : ''}`}>
             <button className="bot-item" onClick={() => onSelect(bot.id)}>
               <span className="avatar">{bot.avatar}</span>
@@ -34,7 +42,7 @@ export default function Sidebar({
         <>
           <div className="section-label">Threads</div>
           <nav className="thread-list">
-            {threads.map((t) => (
+            {threads.map((t: ThreadUI) => (
               <button key={t.id} className={`thread-item ${t.id === activeThreadId ? 'active' : ''}`} onClick={() => onSelectThread(t.id)}>
                 {t.title}
               </button>

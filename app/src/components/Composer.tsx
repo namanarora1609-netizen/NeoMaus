@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react'
 
-export default function Composer({ onSend, disabled, streaming }) {
+export default function Composer({ onSend, disabled, streaming }: { onSend: (text: string) => void; disabled?: boolean; streaming?: boolean }) {
   const [text, setText] = useState('')
-  const taRef = useRef(null)
+  const taRef = useRef<HTMLTextAreaElement | null>(null)
 
   const submit = () => {
     if (!text.trim() || disabled || streaming) return
@@ -11,7 +11,7 @@ export default function Composer({ onSend, disabled, streaming }) {
     taRef.current?.focus()
   }
 
-  const onKeyDown = (e) => {
+  const onKeyDown = (e: any) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       submit()
@@ -29,7 +29,7 @@ export default function Composer({ onSend, disabled, streaming }) {
           rows={1}
           placeholder={disabled ? 'Pick a thread first' : streaming ? 'Neo is thinking…' : 'Message Neo…'}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e: any) => setText(e.target.value)}
           onKeyDown={onKeyDown}
         />
         <button className="send-btn" onClick={submit} disabled={!text.trim() || disabled || streaming} title="Send">

@@ -1,3 +1,4 @@
+import type { StreamArgs, ChatMessage } from '../contracts.ts'
 // Mock driver: streams a canned reply without any API key.
 // Lets you run the whole app end to end for development and tests.
 // It also plays along with the tool protocol so the tools + permission
@@ -5,7 +6,7 @@
 const ALL_TOOLS = ['shell', 'file_read', 'file_write', 'file_delete', 'web_fetch', 'web_search', 'memory_save', 'memory_recall', 'github_list_issues', 'github_get_repo', 'ask_bot']
 
 // Pick a plausible tool call for a request, so demos/tests work offline.
-function decideCall(text, toolResultSeen) {
+function decideCall(text: string, toolResultSeen: boolean) {
   const t = text.toLowerCase()
   if (toolResultSeen) return null // we already produced a result; just answer
   if (/(run|execute).*(shell|command)|echo hello/.test(t)) {
@@ -49,7 +50,7 @@ function decideCall(text, toolResultSeen) {
   return null
 }
 
-function replyFor(text, toolResultSeen) {
+function replyFor(text: string, toolResultSeen: boolean) {
   const call = decideCall(text, toolResultSeen)
   if (call) return `On it — using the ${call.tool} tool.\n⟦TOOL⟧ ${JSON.stringify(call)}`
 
@@ -77,11 +78,11 @@ export const mockDriver = {
   async listModels() {
     return ['mock-1']
   },
-  async *stream({ messages }) {
-    const lastUser = [...messages].reverse().find((m) => m.role === 'user')
+  async *stream({ messages }: StreamArgs) {
+    const lastUser = [...messages].reverse().find((m: ChatMessage) => m.role === 'user')
     const toolResultSeen = /^\[Tool result/.test(lastUser?.content ?? '')
     const reply = replyFor(lastUser?.content ?? '', toolResultSeen)
-    for (const chunk of reply.match(/\S+\s*|\s+/g)) {
+    for (const chunk of reply.match(/\S+\s*|\s+/g) ?? []) {
       await new Promise((r) => setTimeout(r, 15))
       yield chunk
     }

@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { api } from '../api.js'
+import { api } from '../api'
 
 const TOOL_ICONS = { shell: '⌨️', file_read: '📄', file_write: '✏️', file_delete: '🗑', web_fetch: '🌐', web_search: '🔍', memory_save: '🧠', memory_recall: '🧠', ask_bot: '🤝' }
 const STATUS_LABEL = { pending: 'Needs your approval', approved: 'Running…', done: 'Done', denied: 'Denied', failed: 'Failed' }
 
-function argsPreview(args) {
+function argsPreview(args: unknown) {
   try {
     const s = JSON.stringify(args, null, 0)
     return s.length > 200 ? `${s.slice(0, 200)}…` : s
@@ -13,13 +13,15 @@ function argsPreview(args) {
   }
 }
 
-export default function ToolCard({ call, onDecided }) {
+import type { ToolCallUI } from '../types'
+
+export default function ToolCard({ call, onDecided }: { call: ToolCallUI; onDecided?: (info: { id: number; status: string }) => void }) {
   const [editing, setEditing] = useState(false)
   const [editedArgs, setEditedArgs] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const decide = async (decision) => {
+  const decide = async (decision: string) => {
     setBusy(true); setError('')
     try {
       const body = decision === 'edited' ? { decision: 'approved', args: JSON.parse(editedArgs) } : { decision }
@@ -27,24 +29,24 @@ export default function ToolCard({ call, onDecided }) {
       setEditing(false)
       onDecided?.({ id: call.id, status: decision === 'edited' ? 'approved' : decision })
     } catch (err) {
-      setError(err.message)
+      setError((err as any).message)
     } finally {
       setBusy(false)
     }
   }
 
-  const args = call.args ?? safeParse(call.args_json)
+  const args = call.args ?? safeParse((call as any).args_json)
   const status = call.status === 'pending' ? 'pending' : call.status
   const showApproval = status === 'pending'
 
   return (
     <div className={`tool-card ${status}`}>
       <div className="tool-card-head">
-        <span className="tool-icon">{TOOL_ICONS[call.tool] ?? '🔧'}</span>
+        <span className="tool-icon">{(TOOL_ICONS as Record<string, string>)[call.tool] ?? '🔧'}</span>
         <span className="tool-name">
           {call.tool === 'ask_bot' && args?.bot ? `asked @${args.bot}` : call.tool}
         </span>
-        <span className={`tool-status ${status}`}>{STATUS_LABEL[status] ?? status}</span>
+        <span className={`tool-status ${status}`}>{(STATUS_LABEL as Record<string, string>)[status] ?? status}</span>
       </div>
 
       {!editing && (
@@ -76,6 +78,6 @@ export default function ToolCard({ call, onDecided }) {
   )
 }
 
-function safeParse(maybeJson) {
-  try { return JSON.parse(maybeJson) } catch { return {} }
+function safeParse(maybeJson: string | undefined | null): any {
+  try { return JSON.parse(maybeJson ?? '') } catch { return {} }
 }

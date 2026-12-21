@@ -9,11 +9,11 @@
 // ---------------------------------------------------------------------------
 import http from 'node:http'
 import crypto from 'node:crypto'
-import { queries, logActivity } from './db.js'
-import { runAgent } from './agent.js'
+import { queries, logActivity } from './db.ts'
+import { runAgent } from './agent.ts'
 import { SERVER_HOST } from '@neomaus/shared'
 
-export function hashSecret(secret) {
+export function hashSecret(secret: string) {
   return crypto.createHash('sha256').update(secret).digest('hex')
 }
 
@@ -21,14 +21,14 @@ function newSecret() {
   return `whk_${crypto.randomBytes(24).toString('base64url')}`
 }
 
-export function createHook(botId, name) {
+export function createHook(botId: number, name: string) {
   const id = crypto.randomUUID()
   const secret = newSecret()
   queries.insertHook.run(id, botId, name, hashSecret(secret))
   return { id, secret }
 }
 
-export function rotateHookSecret(hookId) {
+export function rotateHookSecret(hookId: string) {
   const hook = queries.getHook.get(hookId)
   if (!hook) return null
   const secret = newSecret()
@@ -36,16 +36,16 @@ export function rotateHookSecret(hookId) {
   return { id: hookId, secret }
 }
 
-function safeEqual(a, b) {
+function safeEqual(a: string, b: string) {
   const ba = Buffer.from(a)
   const bb = Buffer.from(b)
   return ba.length === bb.length && crypto.timingSafeEqual(ba, bb)
 }
 
-function readBody(req) {
+function readBody(req: import('node:http').IncomingMessage) {
   return new Promise((resolve, reject) => {
     let data = ''
-    req.on('data', (chunk) => {
+    req.on('data', (chunk: Buffer) => {
       data += chunk
       if (data.length > 512 * 1024) {
         reject(new Error('body too large'))
@@ -58,9 +58,9 @@ function readBody(req) {
 }
 
 // Verify auth, then kick off a bot run with the prompt from the payload.
-async function handleHook(hookId, req, res) {
+async function handleHook(hookId: number | string, req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) {
   const hook = queries.getHook.get(hookId)
-  const send = (status, payload) => {
+  const send = (status: number, payload: unknown) => {
     res.writeHead(status, { 'content-type': 'application/json' })
     res.end(JSON.stringify(payload))
   }
@@ -72,10 +72,10 @@ async function handleHook(hookId, req, res) {
     return send(401, { error: 'invalid or missing bearer secret' })
   }
 
-  let body = {}
+  let body: Record<string, unknown> = {}
   try {
     const raw = await readBody(req)
-    body = raw ? JSON.parse(raw) : {}
+    body = raw ? (JSON.parse(String(raw)) as Record<string, unknown>) : {}
   } catch {
     return send(400, { error: 'body must be JSON' })
   }
@@ -86,7 +86,8 @@ async function handleHook(hookId, req, res) {
   if (!bot) return send(404, { error: 'hook bot no longer exists' })
 
   let threadId = Number(body.threadId) || null
-  if (!threadId || !queries.getThread.get(threadId) || queries.getThread.get(threadId).bot_id !== hook.bot_id) {
+  const threadRow = threadId ? queries.getThread.get(threadId) : undefined
+  if (!threadId || !threadRow || threadRow.bot_id !== hook.bot_id) {
     const latest = queries.listThreads.all(hook.bot_id)[0]
     threadId = latest
       ? latest.id
@@ -99,7 +100,7 @@ async function handleHook(hookId, req, res) {
   logActivity(hook.bot_id, threadId, 'webhook', `Webhook "${hook.name}" triggered a run`, prompt)
 
   // Fire-and-forget, same as chat: output streams into the thread.
-  runAgent(queries.getThread.get(threadId), queries.getMessage.get(assistant.lastInsertRowid), { source: 'webhook' })
+  runAgent(queries.getThread.get(threadId)!, queries.getMessage.get(Number(assistant.lastInsertRowid))!, { source: 'webhook' })
   send(202, { ok: true, threadId })
 }
 
@@ -108,7 +109,7 @@ export function startWebhookReceiver() {
   const server = http.createServer((req, res) => {
     let url
     try {
-      url = new URL(req.url, `http://${SERVER_HOST}`)
+      url = new URL(req.url ?? '/', `http://${SERVER_HOST}`)
     } catch {
       res.writeHead(400); res.end(); return
     }

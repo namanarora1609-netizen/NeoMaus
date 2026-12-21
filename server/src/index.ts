@@ -6,19 +6,19 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { SERVER_HOST, SERVER_PORT_DEFAULT } from '@neomaus/shared'
-import { queries, seedDefaultBot, expireStaleApprovals } from './db.js'
-import { registerDriver, getDriver, listDrivers } from './contracts.js'
-import { makeCliDrivers } from './cli-driver.js'
-import { mockDriver } from './drivers/mock.js'
-import { geminiDriver } from './drivers/gemini.js'
-import { openaiDriver } from './drivers/openai.js'
-import { runAgent, setBroadcaster, decideToolCall, memoryApi, availableTools, abortThreadRuns } from './agent.js'
-import { listToolSummaries, WORKSPACE_DIR } from './tools.js'
-import { listCredentials, setCredential, removeCredential } from './credentials.js'
-import { startScheduler, computeNextRun } from './scheduler.js'
-import { parseNaturalSchedule, looksLikeCron } from './nl_schedule.js'
-import { startWebhookReceiver, createHook, rotateHookSecret } from './webhooks.js'
-import { listIntegrations } from './integrations/index.js'
+import { queries, seedDefaultBot, expireStaleApprovals } from './db.ts'
+import { registerDriver, getDriver, listDrivers  , type Driver } from './contracts.ts'
+import { makeCliDrivers } from './cli-driver.ts'
+import { mockDriver } from './drivers/mock.ts'
+import { geminiDriver } from './drivers/gemini.ts'
+import { openaiDriver } from './drivers/openai.ts'
+import { runAgent, setBroadcaster, decideToolCall, memoryApi, availableTools, abortThreadRuns } from './agent.ts'
+import { listToolSummaries, WORKSPACE_DIR } from './tools.ts'
+import { listCredentials, setCredential, removeCredential } from './credentials.ts'
+import { startScheduler, computeNextRun } from './scheduler.ts'
+import { parseNaturalSchedule, looksLikeCron } from './nl_schedule.ts'
+import { startWebhookReceiver, createHook, rotateHookSecret } from './webhooks.ts'
+import { listIntegrations } from './integrations/index.ts'
 
 registerDriver(mockDriver)
 registerDriver(geminiDriver)
@@ -27,7 +27,7 @@ registerDriver(openaiDriver)
 for (const cliDriver of makeCliDrivers()) registerDriver(cliDriver)
 
 // The seeded default bot uses the first engine with credentials available.
-const forcedDriver = process.env.NEOMAUS_DRIVER
+const forcedDriver: string | undefined = process.env.NEOMAUS_DRIVER
 const defaultEngine = forcedDriver || (process.env.GEMINI_API_KEY ? 'gemini' : process.env.OPENAI_API_KEY ? 'openai' : 'mock')
 seedDefaultBot(defaultEngine)
 expireStaleApprovals() // approval cards can't survive a restart — close them out
@@ -43,30 +43,31 @@ app.get('/api/workspace', (_req, res) => res.json({ dir: WORKSPACE_DIR }))
 // ---- Bots ----
 const TOOL_MODES = ['off', 'ask', 'auto']
 // Phase 5: per-CLI config (bin, cwd, approval mode, extra args, env).
-function sanitizeCliOptions(raw) {
+function sanitizeCliOptions(raw: unknown) {
   if (raw === undefined || raw === null) return '{}'
   let src = raw
   if (typeof src === 'string') {
     try { src = JSON.parse(src) } catch { return '{}' }
   }
   if (typeof src !== 'object' || !src) return '{}'
-  const clean = {}
-  for (const key of ['bin', 'cwd', 'approval_mode', 'extra_args']) {
-    if (typeof src[key] === 'string' && src[key].trim()) clean[key] = src[key].trim().slice(0, 500)
+  const source = src as Record<string, unknown>
+  const clean: Record<string, unknown> = {}
+  for (const key of ['bin', 'cwd', 'approval_mode', 'extra_args'] as const) {
+    if (typeof source[key] === 'string' && (source[key] as string).trim()) (clean as Record<string, unknown>)[key] = (source[key] as string).trim().slice(0, 500)
   }
-  if (src.env && typeof src.env === 'object') {
-    clean.env = {}
-    for (const [k, v] of Object.entries(src.env)) {
-      if (typeof v === 'string') clean.env[String(k).slice(0, 80)] = v.slice(0, 500)
+  if (source.env && typeof source.env === 'object') {
+    (clean as Record<string, unknown>).env = {}
+    for (const [k, v] of Object.entries(source.env as Record<string, unknown>)) {
+      if (typeof v === 'string') (clean.env as Record<string, string>)[String(k).slice(0, 80)] = v.slice(0, 500)
     }
   }
   return JSON.stringify(clean)
 }
 
-function sanitizePermissions(raw) {
+function sanitizePermissions(raw: unknown) {
   const perms = typeof raw === 'object' && raw ? raw : {}
-  const clean = {}
-  for (const [tool, mode] of Object.entries(perms)) {
+  const clean: Record<string, unknown> = {}
+  for (const [tool, mode] of Object.entries(perms as Record<string, string>)) {
     if (listToolSummaries().some((t) => t.id === tool) && TOOL_MODES.includes(mode)) clean[tool] = mode
   }
   return JSON.stringify(clean)
@@ -123,7 +124,7 @@ app.get('/api/bots/:id/tools', (req, res) => {
   const perms = JSON.parse(bot.tool_permissions || '{}')
   res.json(
     listToolSummaries()
-      .filter((t) => availableTools(bot, driver).includes(t.id))
+      .filter((t) => availableTools(bot, driver as Driver).includes(t.id))
       .map((t) => ({ ...t, mode: perms[t.id] ?? (t.risky ? 'ask' : 'auto') }))
   )
 })
@@ -158,7 +159,7 @@ app.post('/api/threads/:id/messages', (req, res) => {
 
   const user = queries.insertMessage.run(thread.id, 'user', text)
   const assistant = queries.insertMessage.run(thread.id, 'assistant', '')
-  runAgent(thread, queries.getMessage.get(assistant.lastInsertRowid))
+  runAgent(thread, queries.getMessage.get(Number(assistant.lastInsertRowid))!)
   res.status(201).json({ userMessageId: user.lastInsertRowid, assistantMessageId: assistant.lastInsertRowid })
 })
 
@@ -214,7 +215,7 @@ if (fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
 
 const server = http.createServer(app)
 const wss = new WebSocketServer({ server, path: '/ws' })
-setBroadcaster((data) => {
+setBroadcaster((data: unknown) => {
   const raw = JSON.stringify(data)
   for (const client of wss.clients) if (client.readyState === 1) client.send(raw)
 })
@@ -264,10 +265,10 @@ app.patch('/api/schedules/:id', (req, res) => {
     if (!['cron', 'interval'].includes(next.kind)) return res.status(400).json({ error: 'kind must be cron | interval' })
     const n = computeNextRun(next.kind, next.spec)
     if (!n) return res.status(400).json({ error: `schedule never fires with spec: ${next.spec}` })
-    queries.patchSchedule.run(next.name, next.kind, next.spec, next.prompt, queries.getSchedule.get(s.id).enabled, s.id)
+    queries.patchSchedule.run(next.name, next.kind, next.spec, next.prompt, queries.getSchedule.get(s.id)!.enabled, s.id)
     queries.setScheduleRun.run(null, n.toISOString(), s.id)
   } else if (req.body?.prompt !== undefined || req.body?.name !== undefined) {
-    queries.patchSchedule.run(next.name, next.kind, next.spec, next.prompt, queries.getSchedule.get(s.id).enabled, s.id)
+    queries.patchSchedule.run(next.name, next.kind, next.spec, next.prompt, queries.getSchedule.get(s.id)!.enabled, s.id)
   }
   res.json(queries.getSchedule.get(s.id))
 })

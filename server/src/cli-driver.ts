@@ -18,10 +18,20 @@
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { logActivity } from './db.js'
+import { logActivity } from './db.ts'
+import type { StreamArgs } from './contracts.ts'
 
 // Resolve a binary name against PATH (no shell, no output).
-function whichBin(name) {
+export interface CliOptions { bin?: string; cwd?: string; approval_mode?: string; extra_args?: string; env?: Record<string, string> }
+export interface CliMeta { thread?: { id?: number } | null; bot?: { id?: number; cli_options?: string } | null; logTool?: (tool: string, args: unknown, output?: string) => void }
+export type ParseLine = (evt: any) => { text?: string; tool?: string; args?: unknown; output?: string } | null
+export interface CliApp {
+  id: string; label: string; bin: string; defaultModel: string; installHint: string
+  buildArgs: (x: { prompt: string; model: string; opts: CliOptions }) => string[]
+  parseLine: ParseLine | null
+}
+
+function whichBin(name: string) {
   const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
   for (const dir of dirs) {
     const p = path.join(dir, name)
@@ -35,26 +45,29 @@ function whichBin(name) {
   return null
 }
 
-function buildPrompt(system, messages) {
-  const hist = messages.map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n\n')
+function buildPrompt(system: string | null | undefined, messages: { role: string; content: string }[]) {
+  const hist = messages.map((m: { role: string; content: string }) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n\n')
   return `${system ? `[System instructions] ${system}\n\n` : ''}${hist}`
 }
 
-function splitExtras(str) {
+function splitExtras(str?: string) {
   return String(str || '').split(/\s+/).filter(Boolean)
 }
 
 // Generic CLI stream: spawn, pipe stdout tokens, collect stderr, fail recoverably.
-async function* streamCli({ bin, args, cwd, env, signal, meta, parseLine }) {
+async function* streamCli({ bin, args, cwd, env, signal, meta, parseLine }: {
+  bin: string; args: string[]; cwd?: string; env?: Record<string, string> | undefined
+  signal?: AbortSignal; meta?: CliMeta; parseLine?: ParseLine | null
+}) {
   const child = spawn(bin, args, { cwd: cwd || undefined, env, stdio: ['ignore', 'pipe', 'pipe'] })
   const onAbort = () => child.kill('SIGTERM')
   signal?.addEventListener('abort', onAbort, { once: true })
 
   let stderr = ''
-  child.stderr.on('data', (d) => { stderr += d })
+  child.stderr.on('data', (d) => { stderr += String(d) })
   // ENOENT etc. surface as an 'error' event; without a listener Node crashes.
-  let spawnErr = null
-  child.on('error', (e) => { spawnErr = e })
+  let spawnErr: Error | null = null
+  child.on('error', (e: Error) => { spawnErr = e })
   try {
     let buffer = ''
     for await (const chunk of child.stdout) {
@@ -82,27 +95,27 @@ async function* streamCli({ bin, args, cwd, env, signal, meta, parseLine }) {
     signal?.removeEventListener('abort', onAbort)
   }
 
-  const code = await new Promise((resolve) => child.on('close', resolve))
+  const code = await new Promise<number | null>((resolve) => child.on('close', resolve))
   if (spawnErr) throw spawnErr
   if (stderr.trim()) {
-    try { logActivity(meta?.bot?.id ?? null, meta?.thread?.id ?? null, 'cli', `stderr from ${path.basename(bin)}`, stderr) } catch { /* non-fatal */ }
+    try { logActivity(meta?.bot?.id ?? 0, meta?.thread?.id ?? null, 'cli', `stderr from ${path.basename(bin)}`, stderr) } catch { /* non-fatal */ }
   }
   if (code !== 0 && !signal?.aborted) {
     throw new Error(`${path.basename(bin)} CLI exited with code ${code}${stderr ? `: ${stderr.slice(-400)}` : ''}`)
   }
 }
 
-function makeCliDriver(app) {
+function makeCliDriver(app: CliApp) {
   return {
     id: app.id,
     label: app.label,
     defaultModel: app.defaultModel,
     cli: { bin: app.bin, installHint: app.installHint, detect: () => !!whichBin(app.bin) },
-    async *stream({ system, messages, model, signal, meta }) {
-      const opts = (() => {
+    async *stream({ system, messages, model, signal, meta }: StreamArgs) {
+      const opts: CliOptions = (() => {
         const raw = meta?.bot?.cli_options
         if (!raw) return {}
-        try { return typeof raw === 'string' ? JSON.parse(raw) : raw } catch { return {} }
+        try { return typeof raw === 'string' ? (JSON.parse(raw) as CliOptions) : (raw as CliOptions) } catch { return {} }
       })()
       const bin = opts.bin || process.env[`NEOMAUS_CLI_${app.id.toUpperCase().replace(/-/g, '_')}_BIN`] || whichBin(app.bin)
       if (!bin) throw new Error(`${app.bin} CLI not found on PATH — install it with: ${app.installHint} (or set cli_options.bin)`)
@@ -111,7 +124,7 @@ function makeCliDriver(app) {
         bin,
         args: app.buildArgs({ prompt, model: model || app.defaultModel, opts }),
         cwd: opts.cwd,
-        env: { ...process.env, ...(opts.env && typeof opts.env === 'object' ? opts.env : {}) },
+        env: { ...(process.env as Record<string, string>), ...(opts.env && typeof opts.env === 'object' ? (opts.env as Record<string, string>) : {}) },
         signal,
         meta,
         parseLine: app.parseLine,
@@ -127,7 +140,7 @@ export const CLI_APPS = [
     bin: 'gemini',
     defaultModel: 'gemini-2.5-pro',
     installHint: 'npm i -g @google/gemini-cli',
-    buildArgs: ({ prompt, model, opts }) => [
+    buildArgs: ({ prompt, model, opts }: { prompt: string; model: string; opts: CliOptions }) => [
       ...(model ? ['-m', model] : []),
       ...(opts.approval_mode === 'auto' ? ['--yolo'] : []),
       '-p', prompt,
@@ -142,7 +155,7 @@ export const CLI_APPS = [
     bin: 'opencode',
     defaultModel: '',
     installHint: 'npm i -g opencode-ai@latest',
-    buildArgs: ({ prompt, model, opts }) => [
+    buildArgs: ({ prompt, model, opts }: { prompt: string; model: string; opts: CliOptions }) => [
       'run',
       ...(model ? ['-m', model] : []),
       prompt,
@@ -156,7 +169,7 @@ export const CLI_APPS = [
     bin: 'claude',
     defaultModel: '',
     installHint: 'npm i -g @anthropic-ai/claude-code',
-    buildArgs: ({ prompt, model, opts }) => [
+    buildArgs: ({ prompt, model, opts }: { prompt: string; model: string; opts: CliOptions }) => [
       '-p', prompt,
       '--output-format', 'stream-json',
       '--verbose',
@@ -169,7 +182,7 @@ export const CLI_APPS = [
       ...splitExtras(opts.extra_args),
     ],
     // stream-json: one JSON object per line (init / assistant / result).
-    parseLine: (evt) => {
+    parseLine: (evt: any) => {
       if (evt.type !== 'assistant' || !Array.isArray(evt.message?.content)) return null
       let text = ''
       let toolEvt = null

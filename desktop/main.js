@@ -21,10 +21,10 @@ let serverProc = null
 
 function startEmbeddedServer() {
   // extraResources layout from electron-builder.yml:
-  //   <resources>/server/src/index.js  (pruned server with its own node_modules)
-  const serverEntry = path.join(process.resourcesPath, 'server', 'src', 'index.js')
+  //   <resources>/server/src/index.ts  (pruned server with its own node_modules)
+  const serverEntry = path.join(process.resourcesPath, 'server', 'src', 'index.ts')
   if (!existsSync(serverEntry)) throw new Error(`embedded server missing at ${serverEntry}`)
-  serverProc = spawn(process.execPath, [serverEntry], {
+  serverProc = spawn(process.execPath, ['--experimental-strip-types', serverEntry], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', NEOMAUS_PORT: API_PORT },
     stdio: 'inherit',
   })

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from '../api.js'
+import { api } from '../api'
 
 const KNOWN_KEYS = [
   { name: 'gemini_api_key', label: 'Gemini API key' },
@@ -10,32 +10,32 @@ const KNOWN_KEYS = [
 
 // Settings: theme, key status (values are write-only — the server never
 // returns them), and server info.
-export default function SettingsModal({ onClose, theme, onTheme }) {
-  const [setKeys, setSetKeys] = useState([])
-  const [editing, setEditing] = useState(null) // credential name being entered
+export default function SettingsModal({ onClose, theme, onTheme }: { onClose: () => void; theme: string; onTheme: (t: string) => void }) {
+  const [setKeys, setSetKeys] = useState<string[]>([])
+  const [editing, setEditing] = useState<string | null>(null) // credential name being entered
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const load = () => api('/credentials').then((rows) => setSetKeys(rows.map((r) => r.name))).catch((e) => setError(e.message))
+  const load = () => api('/credentials').then((rows: any) => setSetKeys(rows.map((r: any) => r.name))).catch((e: any) => setError(e.message))
   useEffect(() => { load() }, [])
 
-  const save = async (name) => {
+  const save = async (name: string) => {
     if (!value.trim()) return
     setBusy(true); setError('')
     try {
       await api(`/credentials/${name}`, { method: 'PUT', body: { value: value.trim() } })
       setValue(''); setEditing(null); await load()
-    } catch (err) { setError(err.message) } finally { setBusy(false) }
+    } catch (err) { setError((err as any).message) } finally { setBusy(false) }
   }
-  const remove = async (name) => {
+  const remove = async (name: string) => {
     setBusy(true); setError('')
-    try { await api(`/credentials/${name}`, { method: 'DELETE' }); await load() } catch (err) { setError(err.message) } finally { setBusy(false) }
+    try { await api(`/credentials/${name}`, { method: 'DELETE' }); await load() } catch (err) { setError((err as any).message) } finally { setBusy(false) }
   }
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" onClick={(e: any) => e.stopPropagation()}>
         <header className="modal-head">
           <h2>⚙ Settings</h2>
           <button className="icon-btn" onClick={onClose}>✕</button>
@@ -62,7 +62,7 @@ export default function SettingsModal({ onClose, theme, onTheme }) {
                   </span>
                 ) : editing === k.name ? (
                   <span className="cred-actions">
-                    <input type="password" autoFocus className="cred-input" placeholder="paste key…" value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save(k.name)} />
+                    <input type="password" autoFocus className="cred-input" placeholder="paste key…" value={value} onChange={(e: any) => setValue(e.target.value)} onKeyDown={(e: any) => e.key === 'Enter' && save(k.name)} />
                     <button className="primary-btn small" disabled={busy || !value.trim()} onClick={() => save(k.name)}>Save</button>
                     <button className="ghost-btn small" onClick={() => setEditing(null)}>Cancel</button>
                   </span>

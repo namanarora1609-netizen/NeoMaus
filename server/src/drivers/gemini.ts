@@ -1,3 +1,4 @@
+import type { StreamArgs, ChatMessage } from '../contracts.ts'
 // Google Gemini driver — streams via the generativelanguage REST API (SSE).
 // Works with the Gemini free tier; key comes from GEMINI_API_KEY.
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta'
@@ -10,15 +11,15 @@ export const geminiDriver = {
   async listModels() {
     return ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-2.5-pro']
   },
-  async *stream({ system, messages, model, signal }) {
+  async *stream({ system, messages, model, signal }: StreamArgs) {
     const apiKey = process.env.GEMINI_API_KEY
     if (!apiKey) throw new Error('GEMINI_API_KEY is not set (add it to .env)')
 
-    const contents = messages.map((m) => ({
+    const contents = messages.map((m: ChatMessage) => ({
       role: m.role === 'assistant' ? 'model' : 'user',
       parts: [{ text: m.content }],
     }))
-    const body = { contents }
+    const body: { contents: unknown; systemInstruction?: { parts: { text: string }[] } } = { contents }
     if (system) body.systemInstruction = { parts: [{ text: system }] }
 
     const res = await fetch(
@@ -37,7 +38,7 @@ export const geminiDriver = {
 
     // Parse SSE: lines of "data: {json}"
     let buffer = ''
-    for await (const chunk of res.body) {
+    for await (const chunk of res.body!) {
       buffer += new TextDecoder().decode(chunk)
       const lines = buffer.split('\n')
       buffer = lines.pop() ?? ''

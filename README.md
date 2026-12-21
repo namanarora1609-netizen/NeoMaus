@@ -163,3 +163,7 @@ Run external coding CLIs as bot engines. Three adapters ship out of the box:
 |---|---|
 | `docs/screenshots/16-cli-engine-picker.png` | Engine picker with CLI drivers + per-CLI options |
 | `docs/screenshots/15-cli-streaming-reply.png` | Streaming reply from a CLI bot with its tool card |
+
+## TypeScript
+
+The codebase is TypeScript: `server/src` and `packages/shared` are `.ts` compiled by `tsc -p server --noEmit` (strict), the React app is `.tsx` checked by `tsc -p app --noEmit`. Node 24+ runs the server directly via type stripping (`node server/src/index.ts`), so there is no build step for the backend and Electron keeps spawning `server/src/index.ts`. Key contracts are typed: the `Driver` interface (`server/src/contracts.ts`), tool definitions (`ToolDef` in `tools.ts`), DB row types (`Bot`, `Thread`, `Message`, `Schedule`, `Hook`... in `db.ts`), CLI options (`CliOptions`, `CliApp` in `cli-driver.ts`), and UI-side mirrors (`app/src/types.ts`). Run `pnpm typecheck` to verify both.

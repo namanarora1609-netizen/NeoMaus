@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react'
-import { api } from '../api.js'
+import { api } from '../api'
+import type { BotUI, DriverUI, ScheduleUI, ParsedScheduleUI, HookUI, MemoryUI } from '../types'
 
 const EMPTY = { name: '', avatar: '🤖', system_prompt: '', engine: 'mock', model: '', tool_permissions: {}, cli_options: {} }
 
-function SchedulesSection({ bot }) {
-  const [schedules, setSchedules] = useState([])
+function SchedulesSection({ bot }: { bot: any }) {
+  const [schedules, setSchedules] = useState<any[]>([])
   const [nlText, setNlText] = useState('')
   const [prompt, setPrompt] = useState('')
-  const [parsed, setParsed] = useState(null)
+  const [parsed, setParsed] = useState<any>(null)
   const [error, setError] = useState('')
 
-  const load = () => api(`/bots/${bot.id}/schedules`).then(setSchedules).catch((e) => setError(e.message))
-  useEffect(() => { load() }, [bot.id])
+  const load = () => api(`/bots/${bot!.id}/schedules`).then(setSchedules).catch((e: any) => setError(e.message))
+  useEffect(() => { load() }, [bot!.id])
 
   // Live preview of the natural-language parse while typing.
   useEffect(() => {
@@ -28,17 +29,17 @@ function SchedulesSection({ bot }) {
     if (!parsed) return setError('Type something like “every day at 9am” or “every 30 seconds”.')
     if (!prompt.trim()) return setError('Add the prompt the bot should run.')
     try {
-      await api(`/bots/${bot.id}/schedules`, { method: 'POST', body: { name: nlText.trim(), kind: parsed.kind, spec: parsed.spec, prompt: prompt.trim() } })
+      await api(`/bots/${bot!.id}/schedules`, { method: 'POST', body: { name: nlText.trim(), kind: parsed.kind, spec: parsed.spec, prompt: prompt.trim() } })
       setNlText(''); setPrompt(''); setParsed(null)
       load()
-    } catch (err) { setError(err.message) }
+    } catch (err) { setError((err as any).message) }
   }
 
-  const toggle = async (s) => {
+  const toggle = async (s: any) => {
     await api(`/schedules/${s.id}`, { method: 'PATCH', body: { enabled: !s.enabled } })
     load()
   }
-  const remove = async (s) => {
+  const remove = async (s: any) => {
     await api(`/schedules/${s.id}`, { method: 'DELETE' })
     load()
   }
@@ -72,30 +73,30 @@ function SchedulesSection({ bot }) {
   )
 }
 
-function HooksSection({ bot }) {
-  const [hooks, setHooks] = useState([])
+function HooksSection({ bot }: { bot: any }) {
+  const [hooks, setHooks] = useState<any[]>([])
   const [name, setName] = useState('')
-  const [freshSecret, setFreshSecret] = useState(null) // shown exactly once
+  const [freshSecret, setFreshSecret] = useState<string | null>(null) // shown exactly once
   const [error, setError] = useState('')
 
-  const load = () => api(`/bots/${bot.id}/hooks`).then(setHooks).catch((e) => setError(e.message))
-  useEffect(() => { load() }, [bot.id])
+  const load = () => api(`/bots/${bot!.id}/hooks`).then(setHooks).catch((e: any) => setError(e.message))
+  useEffect(() => { load() }, [bot!.id])
 
   const create = async () => {
     setError('')
     try {
-      const h = await api(`/bots/${bot.id}/hooks`, { method: 'POST', body: { name: name.trim() || 'hook' } })
+      const h = await api(`/bots/${bot!.id}/hooks`, { method: 'POST', body: { name: name.trim() || 'hook' } })
       setName('')
       setFreshSecret(h)
       load()
-    } catch (err) { setError(err.message) }
+    } catch (err) { setError((err as any).message) }
   }
-  const rotate = async (h) => {
+  const rotate = async (h: any) => {
     const r = await api(`/hooks/${h.id}/rotate`, { method: 'POST' })
     setFreshSecret(r)
     load()
   }
-  const remove = async (h) => {
+  const remove = async (h: any) => {
     await api(`/hooks/${h.id}`, { method: 'DELETE' })
     load()
   }
@@ -122,8 +123,8 @@ function HooksSection({ bot }) {
       {freshSecret && (
         <div className="secret-reveal">
           <div className="hint">⚠️ Copy the secret now — it is shown only this once:</div>
-          <code className="secret-code">{freshSecret.secret}</code>
-          <div className="hint">POST {freshSecret.url}</div>
+          <code className="secret-code">{(freshSecret as any).secret}</code>
+          <div className="hint">POST {(freshSecret as any).url}</div>
           <button className="ghost-btn small" onClick={() => setFreshSecret(null)}>Done, I saved it</button>
         </div>
       )}
@@ -136,30 +137,30 @@ function HooksSection({ bot }) {
   )
 }
 
-export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDeleted }) {
+export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDeleted }: { bot: BotUI | null; drivers: DriverUI[]; onClose: () => void; onSaved: (bot: BotUI) => void; onDeleted: (id: number) => void }) {
   const editing = Boolean(bot?.id)
-  const [form, setForm] = useState(EMPTY)
-  const [tools, setTools] = useState([])
-  const [memories, setMemories] = useState([])
+  const [form, setForm] = useState<Record<string, any>>(EMPTY)
+  const [tools, setTools] = useState<any[]>([])
+  const [memories, setMemories] = useState<any[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
     if (editing) {
       setForm({
-        name: bot.name, avatar: bot.avatar, system_prompt: bot.system_prompt,
-        engine: bot.engine, model: bot.model, tool_permissions: JSON.parse(bot.tool_permissions || '{}'),
-        cli_options: (() => { try { return JSON.parse(bot.cli_options || '{}') } catch { return {} } })(),
+        name: bot!.name, avatar: bot!.avatar, system_prompt: bot!.system_prompt,
+        engine: bot!.engine, model: bot!.model, tool_permissions: JSON.parse(bot!.tool_permissions || '{}'),
+        cli_options: (() => { try { return JSON.parse(bot!.cli_options || '{}') } catch { return {} } })(),
       })
-      api(`/bots/${bot.id}/tools`).then(setTools).catch(() => {})
-      api(`/bots/${bot.id}/memories`).then(setMemories).catch(() => {})
+      api(`/bots/${bot!.id}/tools`).then(setTools).catch(() => {})
+      api(`/bots/${bot!.id}/memories`).then(setMemories).catch(() => {})
     }
   }, [bot])
 
-  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }))
-  const setCli = (key) => (e) =>
+  const set = (key: string) => (e: any) => setForm((f) => ({ ...f, [key]: e.target.value }))
+  const setCli = (key: string) => (e: any) =>
     setForm((f) => ({ ...f, cli_options: { ...f.cli_options, [key]: e.target.value } }))
-  const setPerm = (toolId, mode) =>
+  const setPerm = (toolId: string, mode: string) =>
     setForm((f) => ({ ...f, tool_permissions: { ...f.tool_permissions, [toolId]: mode } }))
 
   const save = async () => {
@@ -167,24 +168,24 @@ export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDelet
     setError('')
     try {
       const saved = editing
-        ? await api(`/bots/${bot.id}`, { method: 'PATCH', body: form })
+        ? await api(`/bots/${bot!.id}`, { method: 'PATCH', body: form })
         : await api('/bots', { method: 'POST', body: form })
       onSaved(saved)
     } catch (err) {
-      setError(err.message)
+      setError((err as any).message)
     } finally {
       setSaving(false)
     }
   }
 
   const remove = async () => {
-    if (!confirm(`Delete bot "${bot.name}" and all its threads?`)) return
-    await api(`/bots/${bot.id}`, { method: 'DELETE' })
-    onDeleted(bot.id)
+    if (!confirm(`Delete bot "${bot!.name}" and all its threads?`)) return
+    await api(`/bots/${bot!.id}`, { method: 'DELETE' })
+    onDeleted(bot!.id)
   }
 
-  const forget = async (id) => {
-    await api(`/bots/${bot.id}/memories/${id}`, { method: 'DELETE' })
+  const forget = async (id: number) => {
+    await api(`/bots/${bot!.id}/memories/${id}`, { method: 'DELETE' })
     setMemories((prev) => prev.filter((m) => m.id !== id))
   }
 
@@ -194,7 +195,7 @@ export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDelet
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
-          <h2>{editing ? `Configure ${bot.name}` : 'New bot'}</h2>
+          <h2>{editing ? `Configure ${bot!.name}` : 'New bot'}</h2>
           <button className="icon-btn" onClick={onClose}>✕</button>
         </header>
 
@@ -240,17 +241,17 @@ export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDelet
                 <div className="field-row">
                   <label className="field">
                     <span>Binary path (override)</span>
-                    <input value={form.cli_options.bin || ''} onChange={setCli('bin')} placeholder={`/usr/local/bin/${selectedDriver.cli.bin}`} />
+                    <input value={(form.cli_options as any).bin || ''} onChange={setCli('bin')} placeholder={`/usr/local/bin/${selectedDriver.cli.bin}`} />
                   </label>
                   <label className="field">
                     <span>Working directory (cwd)</span>
-                    <input value={form.cli_options.cwd || ''} onChange={setCli('cwd')} placeholder="~/projects/my-app" />
+                    <input value={(form.cli_options as any).cwd || ''} onChange={setCli('cwd')} placeholder="~/projects/my-app" />
                   </label>
                 </div>
                 <div className="field-row">
                   <label className="field">
                     <span>Approval mode</span>
-                    <select value={form.cli_options.approval_mode || 'safe'} onChange={setCli('approval_mode')}>
+                    <select value={(form.cli_options as any).approval_mode || 'safe'} onChange={setCli('approval_mode')}>
                       <option value="safe">Safe — plan/ask, minimal edits</option>
                       <option value="acceptEdits">Accept edits</option>
                       <option value="auto">Auto — run tools without asking</option>
@@ -258,7 +259,7 @@ export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDelet
                   </label>
                   <label className="field">
                     <span>Extra CLI flags</span>
-                    <input value={form.cli_options.extra_args || ''} onChange={setCli('extra_args')} placeholder="--max-turns 20" />
+                    <input value={(form.cli_options as any).extra_args || ''} onChange={setCli('extra_args')} placeholder="--max-turns 20" />
                   </label>
                 </div>
                 <p className="field-hint">CLI tools run under the CLI's own approvals; its tool use shows here as cards and its stderr goes to the activity log.</p>
@@ -286,8 +287,8 @@ export default function BotConfigModal({ bot, drivers, onClose, onSaved, onDelet
             </div>
           </div>
 
-          {editing && <SchedulesSection key={`sched-${bot.id}`} bot={bot} />}
-          {editing && <HooksSection key={`hooks-${bot.id}`} bot={bot} />}
+          {editing && <SchedulesSection key={`sched-${bot!.id}`} bot={bot} />}
+          {editing && <HooksSection key={`hooks-${bot!.id}`} bot={bot} />}
 
           {editing && (
             <div className="field">

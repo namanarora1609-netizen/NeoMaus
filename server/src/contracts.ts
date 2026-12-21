@@ -23,25 +23,48 @@
  * Throw an Error on failure; the harness converts it into a chat error event.
  */
 
-const drivers = new Map()
+export interface ChatMessage { role: 'user' | 'assistant'; content: string }
 
-export function registerDriver(driver) {
+export interface StreamArgs {
+  system: string | null
+  messages: ChatMessage[]
+  model: string
+  signal: AbortSignal
+  /** Extra runtime context: only the agent runner provides it (CLI drivers use it for tool cards). */
+  meta?: { thread?: any; bot?: any; assistantMessage?: unknown; logTool?: (tool: string, args: unknown, output?: string) => void }
+}
+
+export interface Driver {
+  id: string
+  label: string
+  defaultModel: string
+  /** CLI driver metadata: present only for external coding CLIs. */
+  cli?: { bin: string; installHint: string; detect: () => boolean }
+  listModels?: () => Promise<string[]>
+  /** Tool ids the driver supports (merged with per-bot permissions). */
+  tools?: string[]
+  stream: (args: StreamArgs) => AsyncIterable<string>
+}
+
+const drivers = new Map<string, Driver>()
+
+export function registerDriver(driver: Driver) {
   for (const key of ['id', 'label', 'defaultModel', 'stream']) {
-    if (driver[key] === undefined) {
+    if ((driver as unknown as Record<string, unknown>)[key] === undefined) {
       throw new Error(`Driver "${driver.id ?? 'unknown'}" is missing required field: ${key}`)
     }
   }
   drivers.set(driver.id, driver)
 }
 
-export function getDriver(id) {
+export function getDriver(id: string): Driver {
   const driver = drivers.get(id)
   if (!driver) throw new Error(`Unknown driver: ${id} (available: ${[...drivers.keys()].join(', ')})`)
   return driver
 }
 
 export function listDrivers() {
-  return [...drivers.values()].map((d) => ({
+  return [...drivers.values()].map((d: Driver) => ({
     id: d.id,
     label: d.label,
     defaultModel: d.defaultModel,

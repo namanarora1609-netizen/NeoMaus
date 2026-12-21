@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react'
-import { api } from '../api.js'
+import { api } from '../api'
 
 // Write-only credential vault: the API only ever says whether a key is set.
-export default function CredentialsModal({ onClose }) {
-  const [creds, setCreds] = useState([])
+import type { CredentialUI } from '../types'
+
+export default function CredentialsModal({ onClose }: { onClose: () => void }) {
+  const [creds, setCreds] = useState<CredentialUI[]>([])
   const [name, setName] = useState('')
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
 
-  const load = () => api('/credentials').then(setCreds).catch((e) => setError(e.message))
+  const load = () => api('/credentials').then(setCreds).catch((e: any) => setError(e.message))
   useEffect(() => { load() }, [])
 
   const save = async () => {
@@ -17,17 +19,17 @@ export default function CredentialsModal({ onClose }) {
       await api('/credentials', { method: 'PUT', body: { name: name.trim(), value } })
       setName(''); setValue('')
       load()
-    } catch (err) { setError(err.message) }
+    } catch (err) { setError((err as any).message) }
   }
 
-  const remove = async (n) => {
+  const remove = async (n: any) => {
     await api(`/credentials/${encodeURIComponent(n)}`, { method: 'DELETE' })
     load()
   }
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" onClick={(e: any) => e.stopPropagation()}>
         <header className="modal-head">
           <h2>🔑 Credentials</h2>
           <button className="icon-btn" onClick={onClose}>✕</button>
@@ -47,8 +49,8 @@ export default function CredentialsModal({ onClose }) {
             ))}
           </div>
           <div className="cred-form">
-            <input placeholder="key name, e.g. gemini_api_key" value={name} onChange={(e) => setName(e.target.value)} />
-            <input type="password" placeholder="secret value (stored, never shown)" value={value} onChange={(e) => setValue(e.target.value)} />
+            <input placeholder="key name, e.g. gemini_api_key" value={name} onChange={(e: any) => setName(e.target.value)} />
+            <input type="password" placeholder="secret value (stored, never shown)" value={value} onChange={(e: any) => setValue(e.target.value)} />
             <button className="primary-btn" onClick={save} disabled={!name.trim() || !value}>Save</button>
           </div>
           {error && <div className="form-error">⚠️ {error}</div>}

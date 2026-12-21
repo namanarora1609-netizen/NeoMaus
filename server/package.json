@@ -5,8 +5,8 @@
   "type": "module",
   "license": "Apache-2.0",
   "scripts": {
-    "dev": "node src/index.js",
-    "start": "node src/index.js",
+    "dev": "node src/index.ts",
+    "start": "node src/index.ts",
     "test": "node test/e2e.js"
   },
   "dependencies": {

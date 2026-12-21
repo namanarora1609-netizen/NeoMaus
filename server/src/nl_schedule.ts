@@ -11,7 +11,7 @@ const WEEKDAYS = {
   saturday: 6, sat: 6,
 }
 
-function to24h(hour, min, ampm) {
+function to24h(hour: string | number | undefined, min: string | number | undefined, ampm?: string) {
   let h = Number(hour)
   const m = Number(min ?? 0)
   if (ampm === 'am' && h === 12) h = 0
@@ -22,7 +22,7 @@ function to24h(hour, min, ampm) {
 
 const AT_TIME = String.raw`(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b`
 
-export function parseNaturalSchedule(text) {
+export function parseNaturalSchedule(text: string) {
   const t = String(text ?? '').toLowerCase().replace(/[!.]/g, ' ').replace(/\s+/g, ' ').trim()
 
   // every N seconds / minutes / hours (intervals; seconds handy for tests)
@@ -45,7 +45,7 @@ export function parseNaturalSchedule(text) {
     if (hm) {
       return {
         kind: 'cron',
-        spec: `${hm[1]} ${hm[0]} * * ${WEEKDAYS[m[1]]}`,
+        spec: `${hm[1]} ${hm[0]} * * ${WEEKDAYS[m[1] as keyof typeof WEEKDAYS]}`,
         label: `every ${m[1]} at ${String(hm[0]).padStart(2, '0')}:${String(hm[1]).padStart(2, '0')}`,
       }
     }
@@ -67,17 +67,17 @@ export function parseNaturalSchedule(text) {
 
   // bare weekday: "every monday" → 9am default
   m = t.match(new RegExp(String.raw`\b(?:every|each)\s+(${Object.keys(WEEKDAYS).join('|')})\b`))
-  if (m) return { kind: 'cron', spec: `0 9 * * ${WEEKDAYS[m[1]]}`, label: `every ${m[1]} at 09:00` }
+  if (m) return { kind: 'cron', spec: `0 9 * * ${WEEKDAYS[m[1] as keyof typeof WEEKDAYS]}`, label: `every ${m[1]} at 09:00` }
 
   return null
 }
 
 /** Loose validation for a hand-entered cron expression (5 fields). */
-export function looksLikeCron(spec) {
+export function looksLikeCron(spec?: string) {
   const fields = String(spec ?? '').trim().split(/\s+/)
   if (fields.length !== 5) return false
   const ranges = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]]
-  return fields.every((f, i) =>
+  return fields.every((f: string, i: number) =>
     f.split(',').every((part) => {
       const [range, step] = part.split('/')
       if (step !== undefined && !/^\d+$/.test(step)) return false
